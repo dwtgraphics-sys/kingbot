@@ -199,7 +199,17 @@ def _click_tpl(g, name, sleep, threshold=0.78, wait=2.0, tries=3):
     import time as _t
     if _t.time() - _TPL_FAIL.get(name, 0) > 3600:          # one picture per button per hour
         _TPL_FAIL[name] = _t.time()
-        _save_failure(g, "tpl_" + name, note="picture not found at any scale")
+        note = "picture not found at any scale"
+        try:                                              # v396: how close was it? (full colour search, all sizes)
+            import common as _cm
+            rep = _cm.match_report(g, name)
+            note += " - " + rep[4]
+            log(f"    {name}: {rep[4]}")
+            if rep[0] >= max(threshold, 0.80) and _cm.VISION["fast"] and name not in _cm._FAST_OFF:
+                _cm._fast_wrong(name, f"the full colour search finds it ({rep[0]:.2f}) right after the task could not")
+        except Exception:
+            pass
+        _save_failure(g, "tpl_" + name, note=note)
     return False
 
 
@@ -1183,8 +1193,12 @@ def find_icon(g, name, min_scale=0.4, max_scale=2.2, steps=12, threshold=0.70, i
         tpl = cv2.resize(tpl0, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_LINEAR)
         if tpl.shape[0] < 10 or tpl.shape[1] < 10 or tpl.shape[0] >= h or tpl.shape[1] >= w:
             continue
-        res = cv2.matchTemplate(picture, tpl, cv2.TM_CCOEFF_NORMED)
-        _, mx, _, loc = cv2.minMaxLoc(res)
+        try:                                                  # v396: grey search first, colour where it may be
+            from common import match_best
+            mx, loc = match_best(picture, tpl, threshold)
+        except Exception:
+            res = cv2.matchTemplate(picture, tpl, cv2.TM_CCOEFF_NORMED)
+            _, mx, _, loc = cv2.minMaxLoc(res)
         if best is None or mx > best[0]:
             best = (float(mx), loc[0] + tpl.shape[1] / 2, loc[1] + tpl.shape[0] / 2, sc)
     if not best or best[0] < threshold:
@@ -5058,7 +5072,18 @@ def queue_panel(g, sleep):
     if opened:                       # v165: already open - do not click the button again
         return boxes, img
 
-    spot = find_element(g, "queue_button", img=img)
+    import common as _cm
+    spot = find_element(g, "queue_button", img=img, allow_fallback=False)
+    if not spot:
+        # v396: the button is not SEEN - what follows are presses on remembered spots. On an account that has no
+        # queue button yet (a new city: its quest book sits there) they opened other windows, every round. After
+        # 3 rounds in a row without the Queue Overview the remembered spots rest (30 min, 1 h ... 6 h).
+        rest = _cm.backoff_wait("ui:queue_button")
+        if rest > 0:
+            log(f"  queue: the queue button is not on this screen and its remembered spot did not open the Queue "
+                f"Overview before - not pressed again for {rest / 60:.0f} minutes")
+            return [], None
+        spot = find_element(g, "queue_button", img=img)
     spots = [spot] if spot else [(0.0219, 0.1332), (0.019, 0.148), (0.019, 0.143)]
     for attempt in range(2):                 # v170: a missed click is retried once after ESC
         for spot in spots:
@@ -5066,12 +5091,14 @@ def queue_panel(g, sleep):
             img = g.screenshot()
             boxes, opened = read(img)
             if opened:
+                _cm.backoff_ok("ui:queue_button")
                 return boxes, img
         if attempt == 0:
             press_key("esc"); sleep(1.2)
             img = g.screenshot()
             hits = g.find_image("queue_btn", 0.55, img=img)
             spots = [hits[0]] if hits else spots
+    _cm.backoff_fail("ui:queue_button")
     _save_failure(g, "queue_button", note="the Queue Overview did not open")   # v178
     return [], None
 
@@ -6036,6 +6063,11 @@ def switch_character(g, sleep, name="", kingdom=""):
         _close_settings(g); sleep(2); recover_screen(g)
         return "noyes"
     log(f"  switch_character: switching to {c['name']} ({c['kingdom']}) - the game reloads")
+    try:
+        import common as _cm
+        _cm.RELOAD_AT[0] = time.time() + 40                  # v396: a title screen may follow the reload
+    except Exception:
+        pass
     sleep(40)
     for _ in range(6):
         recover_screen(g); sleep(5)

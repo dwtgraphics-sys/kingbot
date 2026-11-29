@@ -36,6 +36,8 @@ servers_index_cache.json
 live_state.json
 vision_scales.json
 vision_wide.json
+vision_fast.json
+vision_rules_v*.txt
 migrate/
 dist/
 brain.json
@@ -45,3 +47,4 @@ chars_purged_v1.txt
 game_login_state.json
 boot_guard.json
 log.1.txt
+backoff.json

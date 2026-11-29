@@ -175,12 +175,41 @@ def _install_github(ver, sha, log=print):
     return install_files(ver, files, log, source=f"GitHub {sha[:7]}")
 
 
+def safe_rel(rel):
+    """v396: a path inside an update archive must stay inside the bot folder - no '..', no drive, no leading
+    slash. (An archive is only data; without this a prepared one could write anywhere on the disk.)"""
+    rel = str(rel or "").replace("\\", "/")
+    if not rel or rel.startswith("/") or ":" in rel or any(seg in ("", ".", "..") for seg in rel.split("/")):
+        return False
+    full = os.path.abspath(os.path.join(BASE, rel))
+    return full.startswith(os.path.abspath(BASE) + os.sep)
+
+
+def _write_whole(dest, data):
+    """v396: a file is written next to its place and swapped in - a power cut in the middle of an update can
+    no longer leave half a Python file behind (the bot then could not start)."""
+    tmp = dest + ".new"
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        try:
+            os.fsync(f.fileno())
+        except Exception:
+            pass
+    os.replace(tmp, dest)
+
+
 def install_files(ver, files, log=print, source="bundle"):
     """ADM-02: install a set of code files {rel: bytes}. Before: a full backup of every file that will change
     (+ a manifest of files that did not exist, so a rollback removes them). Never touches runtime files."""
     import time as _t, shutil
     files = {r: b for r, b in files.items() if r not in NEVER_OVERWRITE or r == "tasks.json"}
     files = {r: b for r, b in files.items() if not r.startswith(RUNTIME_PREFIX) and not r.startswith(GH_SKIP_PREFIX)}
+    bad = [r for r in files if not safe_rel(r)]
+    if bad:
+        log(f"Update v{ver} from {source}: {len(bad)} file path(s) point outside the bot folder "
+            f"({bad[0][:60]!r}) - NOT installed")
+        return False
     old = local_version()
     bak = os.path.join(BASE, f"backup_v{old}")
     os.makedirs(bak, exist_ok=True)
@@ -202,10 +231,8 @@ def install_files(ver, files, log=print, source="bundle"):
             continue
         dest = os.path.join(BASE, rel)
         os.makedirs(os.path.dirname(dest) or BASE, exist_ok=True)
-        with open(dest, "wb") as f:
-            f.write(b)
-    with open(VERSION_FILE, "w", encoding="utf-8") as f:
-        json.dump({"version": ver}, f)
+        _write_whole(dest, b)
+    _write_whole(VERSION_FILE, json.dumps({"version": ver}).encode("utf-8"))
     _history({"from": old, "to": ver, "source": source, "files": len(files), "kind": "update"})
     _prune_backups(log)
     log(f"Updated to v{ver} from {source}; previous files kept in backup_v{old}. Restarting ...")
@@ -395,10 +422,12 @@ def check_and_update(log=print):
                 continue
             if rel in NEVER_OVERWRITE:
                 continue
+            if not safe_rel(rel):                                # v396: never outside the bot folder
+                log(f"Update: '{rel[:60]}' points outside the bot folder - skipped")
+                continue
             dest = os.path.join(BASE, rel)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
-            with open(dest, "wb") as f:
-                f.write(z.read(info))
+            _write_whole(dest, z.read(info))
         with open(VERSION_FILE, "w", encoding="utf-8") as f:
             json.dump({"version": ver}, f)
         log(f"Updated to v{ver}. Restarting ...")

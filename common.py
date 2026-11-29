@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Shared helpers: find the game window, screenshots, clicks, image search."""
-import ctypes, json, os, time, datetime, random
+import ctypes, json, os, re, time, datetime, random
 from ctypes import wintypes
 
 user32 = ctypes.windll.user32
@@ -100,7 +100,58 @@ def tail_lines(path, n=60, block=65536):
         return []
 
 
+# ---------------- v396: secrets never reach the log ----------------
+# log.txt is copied into status.json, the bot's memory (brain.json), Telegram messages and the dashboard's
+# 'Copy for Claude' text. An error message can carry a secret - a failed Telegram call names its whole address,
+# bot token included. Every line is cleaned once, here, before it goes anywhere: access tokens (GitHub,
+# Telegram, 'Bearer ...'), this server's own secrets by their exact value (github_token.txt, KB_PASSPHRASE,
+# Telegram token) and e-mail addresses (a***@site.com).
+_TOKEN_RE = re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?<![0-9])\d{8,10}:[A-Za-z0-9_-]{30,}"
+                       r"|(?i:bearer|token)[ =:]+[A-Za-z0-9._~+/-]{20,}=*")
+_EMAIL_RE = re.compile(r"\b([A-Za-z0-9])[A-Za-z0-9._%+-]*@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b")
+_SECRETS = {"at": 0.0, "values": []}
+
+
+def _own_secrets():
+    """This server's secret values (read again every 5 minutes): never printed, wherever they turn up."""
+    if time.time() - _SECRETS["at"] > 300:
+        _SECRETS["at"] = time.time()
+        vals = set()
+        for name in ("github_token.txt", "telegram.txt", "telegram_token.txt"):
+            try:
+                with open(os.path.join(BASE, name), encoding="utf-8-sig") as f:
+                    for part in re.split(r"[\s,;]+", f.read()):
+                        if len(part) >= 12:
+                            vals.add(part)
+            except Exception:
+                pass
+        try:
+            import server_config
+            for k, v in (server_config.local() or {}).items():
+                if isinstance(v, str) and len(v) >= 8 and re.search(r"PASS|TOKEN|SECRET|KEY|PWD", str(k), re.I):
+                    vals.add(v)
+        except Exception:
+            pass
+        _SECRETS["values"] = sorted(vals, key=len, reverse=True)
+    return _SECRETS["values"]
+
+
+def redact(text):
+    """The text with every secret replaced. Cheap: called for every log line and every upload."""
+    try:
+        s = text if isinstance(text, str) else str(text)
+        for v in _own_secrets():
+            if v in s:
+                s = s.replace(v, "[hidden]")
+        if "@" in s:
+            s = _EMAIL_RE.sub(lambda m: f"{m.group(1)}***@{m.group(2)}", s)
+        return _TOKEN_RE.sub("[hidden]", s)
+    except Exception:
+        return text
+
+
 def _log_line(msg):
+    msg = redact(msg)
     line = f"[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"
     print(line, flush=True)
     for hook in LOG_HOOKS:
@@ -130,6 +181,7 @@ def log(msg):
 PERF = {"since": time.time(), "find": 0, "find_s": 0.0, "match": 0, "match_s": 0.0, "shot": 0, "shot_s": 0.0,
         "worst_ms": 0, "worst": ""}
 VISION_BEAT = [0, 0.0]      # picture matches finished, time of the last one: the watchdog tells 'slow' from 'stuck'
+_CPU_MARK = [time.time(), time.process_time()]
 PRIORITY_INFO = {}
 
 
@@ -144,6 +196,18 @@ def perf_snapshot(reset=False):
            "worst_ms": p["worst_ms"], "worst": p["worst"]}
     if PRIORITY_INFO:
         out["priority"] = dict(PRIORITY_INFO)
+    try:                                                     # v396: the bot's own share of the whole machine's CPU
+        now, used = time.time(), time.process_time()         # (the dashboard's 'cpu' is everything, game included)
+        if now - _CPU_MARK[0] >= 20:
+            PERF["bot_cpu"] = round(100 * (used - _CPU_MARK[1]) / (now - _CPU_MARK[0]) / max(1, os.cpu_count() or 1), 1)
+            _CPU_MARK[0], _CPU_MARK[1] = now, used
+        if "bot_cpu" in PERF:
+            out["bot_cpu"] = PERF["bot_cpu"]
+        out["vision"] = vision_snapshot()
+        out["guard"] = guard_snapshot()
+        out["resting"] = backoff_snapshot()
+    except Exception:
+        pass
     try:
         wide_flush()
     except Exception:
@@ -287,6 +351,7 @@ def interception_lib():
 
 
 CURRENT_GAME = [None]
+RELOAD_AT = [time.time()]     # v396: last time the game (re)started or the bot started - a title screen may be up
 
 
 def _cancel_right_of(img, rx, ry):
@@ -410,7 +475,8 @@ def close_gem_dialogs(g=None):
                     closed_by = tpl
                     break
             if not closed_by:
-                pyautogui.press("esc")           # ESC cancels a dialog; press_key() would recurse here
+                if not keys_blocked(getattr(g, "hwnd", None), "key 'esc'"):
+                    pyautogui.press("esc")       # ESC cancels a dialog; press_key() would recurse here
                 closed_by = "ESC"
             time.sleep(1.5)
             try:
@@ -619,11 +685,16 @@ def recover_screen(g=None, tries=4):
             log("  ! a window was left open - pressing BACK")
             g._click_absolute(*back[0])
         else:
-            # v171: a click on the start banner (and then the middle) also continues the title screen
-            if i == 0:
+            # v171: a click on the start banner (and then the middle) also continues the title screen.
+            # v396: only while a title screen is possible - within 5 minutes of a game start / reload / bot
+            # start. It used to click these two points on EVERY screen it did not know (379 times in two days
+            # on vps-04): a blind click on an unknown window is exactly what the bot must never do.
+            if i == 0 and time.time() - RELOAD_AT[0] < 300:
                 try:
                     g.click_rel(0.5, 0.885); time.sleep(2)
                     g.click_rel(0.5, 0.5); time.sleep(4)
+                except GameCovered:
+                    raise
                 except Exception:
                     pass
             # v148: neither X nor BACK matched. The icons checked above prove this is not the plain
@@ -635,9 +706,26 @@ def recover_screen(g=None, tries=4):
                 time.sleep(3)
                 continue
             log("  ! screen not recognised (no X / BACK found) - leaving it as it is")
+            _unknown_screen_note()
             return False
         time.sleep(2)
     return False
+
+
+UNKNOWN_NOTE = [0.0]
+
+
+def _unknown_screen_note():
+    """v396: a screen the bot does not know used to leave nothing but a log line - nobody could see WHAT it
+    was. At most every 30 minutes it becomes an entry (kind 'warn': no alert) with its picture on the admin page."""
+    if time.time() - UNKNOWN_NOTE[0] < 1800:
+        return
+    UNKNOWN_NOTE[0] = time.time()
+    try:
+        import brain
+        brain.record("warn", "screen not recognised (no X / BACK found)", shot=True)
+    except Exception:
+        pass
 
 
 HOTKEY_FAIL = {}      # key -> (misses in a row, time of the last miss)
@@ -682,6 +770,8 @@ def press_key(key):
         return
     if key == "space" and CURRENT_GAME[0] is not None and not screen_is_clear():
         log("! SAFETY: a panel is open, Space was not pressed")
+        return
+    if keys_blocked(what=f"key '{key}'"):                     # v396: the keyboard is in another program's window
         return
     ic = interception_lib()
     if ic is not None:
@@ -1077,6 +1167,11 @@ def uncover_game(game):
                 cls = ctypes.create_unicode_buffer(128); user32.GetClassNameW(root, cls, 128)
                 if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
                     continue
+                try:                                         # v396: never the game's own windows nor its Log In
+                    if _same_owner(root, game.hwnd) or _h(root) in INPUT_TARGETS:   # form (a minimised form is
+                        continue                             # invisible to the bot: the customer could not log in)
+                except Exception:
+                    pass
                 ttl = ctypes.create_unicode_buffer(128); user32.GetWindowTextW(root, ttl, 128)
                 user32.ShowWindow(root, 6)                           # SW_MINIMIZE
                 user32.PostMessageW(root, 0x0112, 0xF020, 0)         # WM_SYSCOMMAND / SC_MINIMIZE (if the first was refused)
@@ -1087,6 +1182,379 @@ def uncover_game(game):
     if n:
         time.sleep(0.8)
     return n
+
+
+# ---------------- v396: something that keeps failing rests - longer each time ----------------
+# An activity (or a button) that failed was tried again in every round, for ever: the tavern 'did not open' 60
+# times in two days, the City Hall 'was not found' 52 times, each try costing minutes and the same clicks again.
+# From the 3rd failure in a row it now rests 30 minutes, then 1 h, 2 h ... up to 6 h (each +-15%), and starts
+# fresh after one success, new settings from the dashboard, 'run now' or a bot update.
+BACKOFF_FILE = os.path.join(BASE, "backoff.json")
+_BACKOFF = {"data": None}
+
+
+def _backoff_data():
+    if _BACKOFF["data"] is None:
+        d = load_json(BACKOFF_FILE, {})
+        d = d if isinstance(d, dict) else {}
+        try:                                                 # a new bot version may have cured it: start fresh
+            import updater
+            v = updater.local_version()
+        except Exception:
+            v = 0
+        if d.get("_v") != v:
+            d = {"_v": v}
+        _BACKOFF["data"] = d
+    return _BACKOFF["data"]
+
+
+def backoff_wait(name):
+    """Seconds this thing still rests (0 = it may run)."""
+    try:
+        e = _backoff_data().get(name)
+        return max(0.0, float(e.get("until", 0)) - time.time()) if isinstance(e, dict) else 0.0
+    except Exception:
+        return 0.0
+
+
+def backoff_fail(name, after=3, first=1800, cap=6 * 3600):
+    """Count one failure; returns the rest that starts now in seconds (0 = none yet)."""
+    try:
+        d = _backoff_data()
+        e = d.get(name) if isinstance(d.get(name), dict) else {}
+        n = int(e.get("n", 0)) + 1
+        rest = 0.0
+        if n >= after:
+            rest = min(cap, first * 2 ** min(n - after, 10)) * random.uniform(0.85, 1.15)
+        d[name] = {"n": n, "until": time.time() + rest if rest else 0}
+        save_json(BACKOFF_FILE, d)
+        return rest
+    except Exception:
+        return 0.0
+
+
+def backoff_ok(name):
+    try:
+        d = _backoff_data()
+        if name in d:
+            d.pop(name, None)
+            save_json(BACKOFF_FILE, d)
+    except Exception:
+        pass
+
+
+def backoff_reset(why=""):
+    try:
+        if _backoff_data():
+            n = sum(1 for e in _BACKOFF["data"].values() if isinstance(e, dict) and e.get("until", 0) > time.time())
+            _BACKOFF["data"] = {"_v": _BACKOFF["data"].get("_v")}
+            save_json(BACKOFF_FILE, _BACKOFF["data"])
+            if n:
+                log(f"  {n} resting activit{'y' if n == 1 else 'ies'} may run again ({why})")
+    except Exception:
+        pass
+
+
+def backoff_snapshot():
+    now = time.time()
+    try:
+        return {k: {"failed": int(e.get("n", 0)), "rest_min": round((e.get("until", 0) - now) / 60)}
+                for k, e in _backoff_data().items() if isinstance(e, dict) and e.get("until", 0) > now}
+    except Exception:
+        return {}
+
+
+# ---------------- v396: the bot's mouse and keyboard only ever touch its own windows ----------------
+# 29 Nov, vps-04: another program's window lay over the game for minutes. The bot read THAT window's picture, and
+# every click, key and typed text went into it. Each action now first asks Windows which window is really under
+# the pointer / holds the keyboard. A foreign window: the bot's window is lifted above it and looked at again;
+# when the foreign window stays, the action is skipped. Unknown answers never block (the guard fails open).
+# local_config.json {"INPUT_GUARD": "off"} switches it off.
+INPUT_GUARD = {"on": True, "blocked": 0, "lifted": 0, "last": "", "said": 0.0, "streak": 0}
+INPUT_TARGETS = {}            # windows the bot works on (game, Log In form, launcher) -> last time used
+COVERED_AFTER = 6             # skipped actions in a row before the round is stopped as 'game covered'
+GAME_COMPANIONS = ("limpcbrowserex.exe",)   # the game's own web-page helper: its windows count as the game
+_GUARD_API = [None, False]
+
+
+class GameCovered(RuntimeError):
+    """Another program's window stays on top of the game - the round stops instead of working blind."""
+
+
+def _guard_api():
+    if not _GUARD_API[1]:
+        _GUARD_API[1] = True
+        try:
+            import server_config
+            if str(server_config.get("INPUT_GUARD", "on") or "on").lower() in ("off", "0", "false", "no"):
+                INPUT_GUARD["on"] = False
+        except Exception:
+            pass
+        try:
+            u = ctypes.WinDLL("user32", use_last_error=True)         # private copy: these argtypes stay here
+            u.WindowFromPoint.argtypes = [wintypes.POINT]
+            u.WindowFromPoint.restype = wintypes.HWND
+            u.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+            u.GetAncestor.restype = wintypes.HWND
+            u.GetForegroundWindow.restype = wintypes.HWND
+            u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+            u.GetWindowThreadProcessId.restype = wintypes.DWORD
+            u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+            u.IsWindow.argtypes = [wintypes.HWND]
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k.OpenProcess.restype = wintypes.HANDLE
+            k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                     ctypes.POINTER(wintypes.DWORD)]
+            k.CloseHandle.argtypes = [wintypes.HANDLE]
+            _GUARD_API[0] = (u, k)
+        except Exception:
+            _GUARD_API[0] = None
+    return _GUARD_API[0]
+
+
+def _h(hwnd):
+    """A window handle as one plain number: only its low 32 bits count, and the old user32 calls in this file
+    hand them back as a signed C int (negative when bit 31 is set)."""
+    try:
+        return int(hwnd or 0) & 0xFFFFFFFF
+    except Exception:
+        return 0
+
+
+def _win_root(hwnd):
+    api = _guard_api()
+    hwnd = _h(hwnd)
+    if api is None or not hwnd:
+        return 0
+    return _h(api[0].GetAncestor(hwnd, 2)) or hwnd                   # GA_ROOT
+
+
+def _win_pid(hwnd):
+    api = _guard_api()
+    hwnd = _h(hwnd)
+    if api is None or not hwnd:
+        return 0
+    pid = wintypes.DWORD(0)
+    api[0].GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return int(pid.value)
+
+
+def _win_name(hwnd):
+    """'program.exe [window class]' of a window - never its title (a title can hold private text)."""
+    api = _guard_api()
+    hwnd = _h(hwnd)
+    if api is None or not hwnd:
+        return "?"
+    u, k = api
+    exe = ""
+    try:
+        h = k.OpenProcess(0x1000, False, _win_pid(hwnd))             # PROCESS_QUERY_LIMITED_INFORMATION
+        if h:
+            try:
+                buf = ctypes.create_unicode_buffer(520)
+                n = wintypes.DWORD(520)
+                if k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+                    exe = os.path.basename(buf.value).lower()
+            finally:
+                k.CloseHandle(h)
+    except Exception:
+        pass
+    cls = ctypes.create_unicode_buffer(80)
+    try:
+        u.GetClassNameW(hwnd, cls, 80)
+    except Exception:
+        pass
+    return f"{exe or 'unknown program'} [{cls.value[:40]}]"
+
+
+def window_at(sx, sy):
+    """Top-level window under a screen point (0 when Windows does not say)."""
+    api = _guard_api()
+    if api is None:
+        return 0
+    hw = _h(api[0].WindowFromPoint(wintypes.POINT(int(sx), int(sy))))
+    return _win_root(hw) if hw else 0
+
+
+def foreground_window():
+    api = _guard_api()
+    if api is None:
+        return 0
+    return _win_root(_h(api[0].GetForegroundWindow()))
+
+
+def input_target(hwnd):
+    """Remember a window the bot works on (the game, the Log In form, the launcher)."""
+    try:
+        if hwnd:
+            INPUT_TARGETS[_h(hwnd)] = time.time()
+            if len(INPUT_TARGETS) > 12:
+                INPUT_TARGETS.pop(min(INPUT_TARGETS, key=INPUT_TARGETS.get), None)
+    except Exception:
+        pass
+
+
+def _lift(hwnd):
+    """Bring one of the bot's windows above whatever covers it. The game: always-on-top and the covering window
+    minimised (v392 / v393). Another bot window (Log In form, launcher): above the rest once, not for good."""
+    cur = CURRENT_GAME[0]
+    try:
+        if cur is not None and _h(getattr(cur, "hwnd", 0)) == _h(hwnd):
+            raise_window(hwnd)
+            UNCOVER["at"] = 0.0
+            uncover_game(cur)
+        else:
+            for z in (-1, -2):                               # HWND_TOPMOST, then HWND_NOTOPMOST
+                user32.SetWindowPos(hwnd, z, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
+        activate(hwnd)
+    except Exception:
+        pass
+
+
+def _same_owner(a, b):
+    """Two windows that belong together: the same window, the same top-level window or the same program."""
+    a, b = _h(a), _h(b)
+    if not a or not b:
+        return True                                          # unknown: never block
+    if a == b:
+        return True
+    ra = _win_root(a)
+    if ra and ra == _win_root(b):
+        return True
+    try:                                                     # a dialog / web page the game itself opened: its
+        api = _guard_api()                                   # owner chain ends at the game window (GA_ROOTOWNER)
+        oa, ob = _h(api[0].GetAncestor(a, 3)), _h(api[0].GetAncestor(b, 3))
+        if oa and oa == ob:
+            return True
+    except Exception:
+        pass
+    pa, pb = _win_pid(a), _win_pid(b)
+    if pa and pa == pb:
+        return True
+    # the game's own helper program draws its web pages (Log In, notices, the shop page) in a window of its own
+    return _win_name(a).startswith(GAME_COMPANIONS) or _win_name(b).startswith(GAME_COMPANIONS)
+
+
+def _guard_skip(what, other):
+    g = INPUT_GUARD
+    g["blocked"] += 1
+    g["streak"] += 1
+    g["last"] = _win_name(other)
+    if time.time() - g["said"] > 30:
+        g["said"] = time.time()
+        log(f"  ! SAFETY: another window is on top of the game ({g['last']}) - {what} skipped")
+    if g["streak"] >= COVERED_AFTER:
+        g["streak"] = 0
+        raise GameCovered(f"the game window is covered by another window ({g['last']}) and could not be "
+                          "brought to the front")
+
+
+def click_blocked(game, sx, sy):
+    """SAFETY: True when a window of ANOTHER program is on top at this screen point - a click there would press
+    something in that program. `game` is the window object the click is meant for (game, Log In form, launcher)."""
+    g = INPUT_GUARD
+    try:
+        if _guard_api() is None or not g["on"] or getattr(game, "full", False):
+            return False                                     # 'full' = the Log In form read from the whole screen
+        hwnd = _h(getattr(game, "hwnd", 0))
+        if not hwnd:
+            return False
+        input_target(hwnd)
+        other = 0
+        for attempt in (0, 1):
+            other = window_at(sx, sy)
+            if not other or _same_owner(other, hwnd):
+                g["streak"] = 0
+                return False
+            if attempt == 0:                                 # lift the bot's window above it and look once more
+                g["lifted"] += 1
+                _lift(hwnd)
+                time.sleep(0.3)
+    except Exception:
+        return False
+    _guard_skip("click", other)
+    return True
+
+
+def keys_blocked(hwnd=None, what="key"):
+    """SAFETY: True when the keyboard belongs to another program's window - a key or typed text (an email, a
+    verification code) would go to that program. hwnd: the window meant to get it (default: the game)."""
+    g = INPUT_GUARD
+    try:
+        if _guard_api() is None or not g["on"]:
+            return False
+        if hwnd is None:
+            hwnd = getattr(CURRENT_GAME[0], "hwnd", 0) if CURRENT_GAME[0] is not None else 0
+        hwnd = _h(hwnd)
+        if not hwnd:
+            return False
+        other = 0
+        now = time.time()
+        own = [hwnd] + [h for h, t in INPUT_TARGETS.items() if now - t < 1800]   # any of the bot's own windows
+        for attempt in (0, 1):
+            other = foreground_window()
+            if not other or any(_same_owner(other, h) for h in own):
+                g["streak"] = 0
+                return False
+            if attempt == 0:
+                g["lifted"] += 1
+                _lift(hwnd)
+                time.sleep(0.3)
+    except Exception:
+        return False
+    _guard_skip(what, other)
+    return True
+
+
+def pointer_blocked(what="mouse wheel"):
+    """SAFETY for wheel turns and drags (sent where the pointer is): True when the pointer is over a window that
+    is not one of the bot's own (game / Log In form / launcher used in the last 30 minutes)."""
+    g = INPUT_GUARD
+    try:
+        if _guard_api() is None or not g["on"]:
+            return False
+        now = time.time()
+        live = [h for h, t in INPUT_TARGETS.items() if now - t < 1800]
+        if not live:
+            return False
+        pt = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        other = window_at(pt.x, pt.y)
+        if not other or any(_same_owner(other, h) for h in live):
+            return False
+    except Exception:
+        return False
+    _guard_skip(what, other)
+    return True
+
+
+def _guard_pyautogui():
+    """The mouse wheel and drags go through pyautogui in a dozen places - one check for all of them."""
+    def wrap(name, what):
+        orig = getattr(pyautogui, name, None)
+        if orig is None or getattr(orig, "_kingbot_guard", False):
+            return
+
+        def guarded(*a, **k):
+            if pointer_blocked(what):
+                return None
+            return orig(*a, **k)
+        guarded._kingbot_guard = True
+        setattr(pyautogui, name, guarded)
+    wrap("scroll", "mouse wheel")
+    wrap("mouseDown", "drag")
+
+
+try:
+    _guard_pyautogui()
+except Exception:
+    pass
+
+
+def guard_snapshot():
+    g = INPUT_GUARD
+    return {"on": g["on"], "blocked": g["blocked"], "lifted": g["lifted"], "last": g["last"]}
 
 
 class Game:
@@ -1100,11 +1568,18 @@ class Game:
     def refresh(self):
         if not user32.IsWindow(self.hwnd):
             self.hwnd = find_window()
+            for _ in range(5):                               # v396: the game makes a new window when it reloads
+                if self.hwnd:                                # (character switch, new size) - a moment without one
+                    break                                    # is not 'closed'
+                time.sleep(1.0)
+                self.hwnd = find_window()
             if not self.hwnd:
                 raise RuntimeError("Game window closed")
+            RELOAD_AT[0] = time.time()                       # a new game window: the title screen may follow
         keep_on_screen(self.hwnd)
         ensure_game_size(self.hwnd)
         self.x, self.y, self.w, self.h = client_rect(self.hwnd)
+        input_target(self.hwnd)
 
     def focus(self):
         hide_launcher(self.hwnd)                         # v323: never work on the launcher's picture
@@ -1147,6 +1622,10 @@ class Game:
         except Exception:
             pass
         mode = click_mode()
+        if mode != "message":                                 # v396: never click another program's window. Not a
+            if click_blocked(self, *self.to_screen(rx, ry)):  # 'missed click': the click method stays as it is
+                return False
+            self._guard_ok = time.time()
         if mode == "interception":
             r = self._click_interception(rx, ry)
         elif mode == "cursor":
@@ -1167,6 +1646,8 @@ class Game:
         if ic is None:
             return self._click_absolute(rx, ry)
         sx, sy = self.to_screen(rx, ry)
+        if time.time() - getattr(self, "_guard_ok", 0) > 1 and click_blocked(self, sx, sy):
+            return False
         pt = wintypes.POINT()
         for _ in range(2):                                    # TASK-19: move again once if it ended off target
             ic.move_to(sx, sy)
@@ -1186,6 +1667,8 @@ class Game:
         """Move and click with absolute screen coordinates in one input stream (like touch / remote tools).
         If something else moves the pointer (e.g. the RDP / iPad mouse), retry the move a few times."""
         sx, sy = self.to_screen(rx, ry)
+        if time.time() - getattr(self, "_guard_ok", 0) > 1 and click_blocked(self, sx, sy):
+            return False                                      # v396: another program's window is there
         vx, vy = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
         vw, vh = max(user32.GetSystemMetrics(78), 2), max(user32.GetSystemMetrics(79), 2)
         ax = int(round((sx - vx) * 65535 / (vw - 1)))           # TASK-19: rounded, not truncated
@@ -1238,6 +1721,8 @@ class Game:
     def _click_cursor(self, rx, ry):
         """Human-like click with the real mouse pointer."""
         sx, sy = self.to_screen(rx, ry)
+        if time.time() - getattr(self, "_guard_ok", 0) > 1 and click_blocked(self, sx, sy):
+            return False
         user32.SetCursorPos(sx, sy)
         time.sleep(0.12)
         pt = wintypes.POINT()
@@ -1264,6 +1749,11 @@ class Game:
             PERF["shot_s"] += time.time() - t0
 
     def _screenshot(self):
+        # v396: is the game window still there? When the game closed in the middle of a round the bot went on
+        # photographing the place where it had been - the desktop - for minutes ('screen not recognised', blind
+        # X / BACK presses) until the next task noticed. refresh() finds the new window or says 'closed' now.
+        if not user32.IsWindow(self.hwnd):
+            self.refresh()
         # NOTE: UnityCrashHandler64.exe runs from game start (it is dormant, not a sign of a
         # crash), so it cannot be used as a frozen-client test. A black frame is the reliable one.
         frame = window_capture(self)                  # v360: the game window itself, even under other windows
@@ -1300,18 +1790,21 @@ class Game:
         save_json(os.path.join(TEMPL_DIR, "meta.json"), meta)
         forget_templates(name)
 
-    def _match_at(self, img, tpl0, sc):
+    def _match_at(self, img, tpl0, sc, thr=None, name=None):
         tpl = tpl0 if abs(sc - 1) < 0.02 else cv2.resize(tpl0, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_LINEAR)
         if tpl.shape[0] < 8 or tpl.shape[1] < 8 or tpl.shape[0] > img.shape[0] or tpl.shape[1] > img.shape[1]:
             return None
-        t0 = time.time()
-        res = cv2.matchTemplate(img, tpl, cv2.TM_CCOEFF_NORMED)
-        t1 = time.time()
-        PERF["match"] += 1
-        PERF["match_s"] += t1 - t0
-        VISION_BEAT[0] += 1
-        VISION_BEAT[1] = t1
-        return (float(res.max()), res, tpl.shape[:2])
+        if thr is not None and VISION["fast"] and name not in _FAST_OFF:
+            r = _fast_match(img, tpl, thr)                   # v396: grey search first, colour only where it may be
+            if r is not None:
+                if r[0] < thr and _shadow_due(name):         # now and then the old full colour search checks it
+                    ex = _exact_match(img, tpl)
+                    VISION["checks"] += 1
+                    if ex[0] >= thr:
+                        _fast_wrong(name, f"colour {ex[0]:.2f} at size {sc:.2f}, the grey search saw nothing")
+                        return ex
+                return r
+        return _exact_match(img, tpl)
 
     def find_image(self, name, threshold=0.80, find_all=False, img=None):
         """Return list of (rx, ry) centres where the template matches.
@@ -1338,8 +1831,20 @@ class Game:
                 _TPL_BAD.add(name)
                 log(f"  ! template '{name}' cannot be read as a picture ({tc[0]})")
             return []
-        base = self.w / _template_meta(tc[1]).get(name, {}).get("width", self.w)
+        _fast_load()
         img = self.screenshot() if img is None else img
+        mk = (name, float(threshold), bool(find_all), tsize, self.w, self.h)
+        if _memo_frame(img):                                 # v396: the very same screen was searched for this
+            hit = _MEMO["res"].get(mk)                       # picture a moment ago - same pixels, same answer
+            if hit is not None:
+                VISION["memo"] += 1
+                return list(hit)
+        out = self._search(name, tpl0, tsize, _template_meta(tc[1]), threshold, find_all, img)
+        _MEMO["res"][mk] = list(out)
+        return out
+
+    def _search(self, name, tpl0, tsize, meta, threshold, find_all, img):
+        base = self.w / meta.get(name, {}).get("width", self.w)
         # v254: scales learned for this window size (pictures recorded on the old 4:3 window are ~0.75 smaller now)
         key = f"{self.w}x{self.h}"
         learned = _scale_table().get(key, {})
@@ -1356,20 +1861,29 @@ class Game:
             if round(sc, 3) in seen:
                 continue
             seen.add(round(sc, 3))
-            r = self._match_at(img, tpl0, sc)
+            r = self._match_at(img, tpl0, sc, threshold, name)
             if r and (best is None or r[0] > best[0]):
                 best = r + (sc,)
             if r and r[0] >= 0.9:
                 break
         if (best is None or best[0] < threshold) and name not in learned and _wide_due(key, name, tsize):
+            # The 'any size' search. v396: it only counts - and is only learned - when the match is solid: score
+            # >= 0.86 and the scaled picture at least 14 px on its short side. Before, any score >= the caller's
+            # threshold counted and >= 0.82 was learned at any size: pictures shrunk to 9-12 px 'matched' corners
+            # and dots all over the screen (btn_back at 0.55 and 0.65, hud_space_city at 0.65, canyon_skip_off at
+            # 0.55 on both servers) and the learned size then gave false finds for ever - a BACK arrow that was
+            # not there got pressed, a 'plain view' was seen behind an open window.
+            need = max(threshold, LEARN_MIN_SCORE)
+            wide = None
             for i in range(16):
                 sc = base * (0.55 + 0.05 * i)
-                if round(sc, 3) in seen:
+                if round(sc, 3) in seen or min(tpl0.shape[:2]) * sc < LEARN_MIN_SIDE:
                     continue
-                r = self._match_at(img, tpl0, sc)
-                if r and (best is None or r[0] > best[0]):
-                    best = r + (sc,)
-            if best and best[0] >= max(threshold, 0.82):
+                r = self._match_at(img, tpl0, sc, need, name)
+                if r and (wide is None or r[0] > wide[0]):
+                    wide = r + (sc,)
+            if wide and wide[0] >= need:
+                best = wide
                 _learn_scale(key, name, best[3], base)
                 log(f"  vision: '{name}' learned at scale {best[3]:.2f} for {key} (score {best[0]:.2f})")
         if best is None or best[0] < threshold:
@@ -1388,8 +1902,231 @@ class Game:
         return [((x + tw / 2) / self.w, (y + th / 2) / self.h) for x, y in hits]
 
 
+# v396: the same screenshot (or a new one with exactly the same pixels - a window that does not move) is often
+# searched for the same picture several times within seconds. The answer is kept for 8 seconds.
+MEMO_TTL = 8.0
+_MEMO = {"img": None, "fp": None, "t": 0.0, "res": {}}
+
+
+def _memo_frame(img):
+    """True when the kept answers belong to exactly this screen picture; otherwise starts a new set for it."""
+    m = _MEMO
+    now = time.time()
+    try:
+        fp = hash(img[::17, ::19].tobytes())
+        if m["img"] is not None and 0 <= now - m["t"] <= MEMO_TTL and img.shape == m["img"].shape and fp == m["fp"]:
+            if img is m["img"] or np.array_equal(img, m["img"]):
+                m["img"] = img
+                return True
+        m["img"], m["fp"], m["t"], m["res"] = img, fp, now, {}
+    except Exception:
+        m["img"], m["res"] = None, {}
+    return False
+
+
+def match_best(img, tpl, thr):
+    """(best colour score, (x, y) of its top-left corner) of one picture in one size - fast search when it
+    is suited, else the full colour search. Scores below thr may come back as -1 (they were not needed)."""
+    r = _fast_match(img, tpl, thr) if VISION["fast"] else None
+    if r is None:
+        r = _exact_match(img, tpl)
+    _, mx, _, loc = cv2.minMaxLoc(r[1])
+    return float(mx), loc
+
+
 _SCALES = {"data": None, "t": 0.0}
 SCALE_FILE = os.path.join(BASE, "vision_scales.json")
+LEARN_MIN_SCORE = 0.86        # v396: a size found by the 'any size' search must score this ...
+LEARN_MIN_SIDE = 14           # ... with the scaled picture at least this many pixels on its short side
+SCALES_RULES = 2              # v396: sizes learned under the old loose rule are thrown away once (marker file)
+
+# ---------------- v396: fast picture search ----------------
+# One colour search of the whole screen cost 25-90 ms and a picture that is NOT on the screen needed 5-8 of them
+# (one per size) - the bot spent most of its working time, and most of the server's CPU, inside them.
+# Now: 1. a grey search of the whole screen (about 8 times cheaper); 2. the old colour search only on the small
+# patches where grey came near the threshold. The colour scores there are the same numbers the full search gives,
+# so every decision made from them (found / not found, where, which size, what is learned) stays what it was.
+# Safety nets: pictures that are tiny or flat in grey keep the full colour search; when grey 'sees' the picture in
+# too many places the full colour search runs; and now and then a 'not found' is checked by the full colour search -
+# a picture that fails this check goes back to the full search for good (vision_fast.json, status.json -> perf).
+# local_config.json {"VISION": "exact"} switches the fast search off.
+VISION = {"fast": True, "fast_n": 0, "exact_n": 0, "verify_n": 0, "checks": 0, "wrong": 0, "memo": 0}
+FAST_MARGIN = 0.15            # grey may score this much below the colour threshold and is still looked at in colour
+#                               (largest gap measured on real frames: 0.09, on a gold-coloured icon)
+FAST_PAD = 4                  # pixels around every grey candidate that get their colour score
+FAST_MAX_PATCHES = 24         # more candidates than this: grey is not selective here - full colour search
+FAST_MAX_SHARE = 0.02         # ... or when more than 2% of all places pass the grey test
+FAST_MIN_SIDE = 12            # smaller pictures: full colour search (grey is unreliable on a handful of pixels)
+FAST_MIN_STD = 6.0            # pictures that are flat in grey: full colour search
+FAST_FILE = os.path.join(BASE, "vision_fast.json")
+_FAST_OFF = {}                # picture name -> why it went back to the full colour search
+_FAST_OK = {}                 # picture name -> checks it has passed (kept on the disk)
+_FAST_SEEN = {}               # picture name -> 'not found' answers so far in this run (for the check rhythm)
+_FAST_STATE = {"loaded": False, "dirty": False, "saved": 0.0}
+_GREY = [None, None, None]    # id of the screen picture, fingerprint, its grey version
+
+
+def _grey(img):
+    """Grey version of a screen picture, made once per picture (the same screenshot is searched many times)."""
+    fp = (img.shape, hash(img[::17, ::19].tobytes()))
+    if _GREY[0] == id(img) and _GREY[1] == fp:
+        return _GREY[2]
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    _GREY[0], _GREY[1], _GREY[2] = id(img), fp, g
+    return g
+
+
+def _exact_match(img, tpl):
+    """The full colour search (what every search was before v396)."""
+    t0 = time.time()
+    res = cv2.matchTemplate(img, tpl, cv2.TM_CCOEFF_NORMED)
+    t1 = time.time()
+    PERF["match"] += 1
+    PERF["match_s"] += t1 - t0
+    VISION["exact_n"] += 1
+    VISION_BEAT[0] += 1
+    VISION_BEAT[1] = t1
+    return (float(res.max()), res, tpl.shape[:2])
+
+
+def _fast_match(img, tpl, thr):
+    """Same answer as _exact_match for every place that can reach `thr`, at a fraction of the cost: the returned
+    map holds the true colour score wherever the grey search came within FAST_MARGIN of thr and -1 elsewhere.
+    None = this picture / screen is not suited (the caller runs the full colour search)."""
+    try:
+        return _fast_match_inner(img, tpl, thr)
+    except Exception:                                        # anything unexpected: the full colour search decides
+        return None
+
+
+def _fast_match_inner(img, tpl, thr):
+    th, tw = tpl.shape[:2]
+    if img.ndim != 3 or tpl.ndim != 3 or img.shape[2] != 3 or tpl.shape[2] != 3 or min(th, tw) < FAST_MIN_SIDE:
+        return None
+    tg = cv2.cvtColor(tpl, cv2.COLOR_BGR2GRAY)
+    if float(tg.std()) < FAST_MIN_STD:
+        return None
+    t0 = time.time()
+    rg = cv2.matchTemplate(_grey(img), tg, cv2.TM_CCOEFF_NORMED)
+    mask = rg >= (thr - FAST_MARGIN)
+    n = int(np.count_nonzero(mask))
+    res = np.full(rg.shape, -1.0, np.float32)
+    best = -1.0
+    if n:
+        if n > FAST_MAX_SHARE * mask.size:
+            return None
+        k = 2 * FAST_PAD + 1
+        cnt, _lab, stats, _cen = cv2.connectedComponentsWithStats(
+            cv2.dilate(mask.astype(np.uint8), np.ones((k, k), np.uint8)), connectivity=8)
+        if cnt - 1 > FAST_MAX_PATCHES:
+            return None
+        for i in range(1, cnt):
+            x, y, w, h = (int(v) for v in stats[i][:4])
+            x1, y1 = x + w, y + h                             # places x..x1-1, y..y1-1 of the score map
+            rc = cv2.matchTemplate(img[y:y1 - 1 + th, x:x1 - 1 + tw], tpl, cv2.TM_CCOEFF_NORMED)
+            res[y:y1, x:x1] = rc
+            VISION["verify_n"] += 1
+        best = float(res.max())
+    t1 = time.time()
+    PERF["match"] += 1
+    PERF["match_s"] += t1 - t0
+    VISION["fast_n"] += 1
+    VISION_BEAT[0] += 1
+    VISION_BEAT[1] = t1
+    return (best, res, (th, tw))
+
+
+def _fast_load():
+    if not _FAST_STATE["loaded"]:
+        _FAST_STATE["loaded"] = True
+        try:
+            import server_config
+            if str(server_config.get("VISION", "fast") or "fast").lower() in ("exact", "classic", "off", "slow"):
+                VISION["fast"] = False
+        except Exception:
+            pass
+        d = load_json(FAST_FILE, {})
+        if isinstance(d, dict):
+            if isinstance(d.get("off"), dict):
+                _FAST_OFF.update({str(k): str(v)[:160] for k, v in list(d["off"].items())[:300]})
+            if isinstance(d.get("ok"), dict):
+                _FAST_OK.update({str(k): int(v) for k, v in list(d["ok"].items())[:600]
+                                 if isinstance(v, (int, float))})
+
+
+def _fast_save(force=False):
+    st = _FAST_STATE
+    if st["dirty"] and (force or time.time() - st["saved"] > 120):
+        st["dirty"], st["saved"] = False, time.time()
+        try:
+            save_json(FAST_FILE, {"off": _FAST_OFF, "ok": _FAST_OK})
+        except Exception:
+            pass
+
+
+def _shadow_due(name):
+    """Check rhythm per picture: every 11th 'not found' answer until it has passed 6 checks (remembered on the
+    disk), then every 97th - prime numbers, so the check walks through all the sizes of a picture instead of
+    always landing on the same one."""
+    c = _FAST_SEEN.get(name, 0) + 1
+    _FAST_SEEN[name] = c
+    if c % (11 if _FAST_OK.get(name, 0) < 6 else 97):
+        return False
+    _FAST_OK[name] = _FAST_OK.get(name, 0) + 1               # counted here; _fast_wrong() takes the picture out
+    _FAST_STATE["dirty"] = True
+    return True
+
+
+def _fast_wrong(name, why):
+    """The grey search missed a picture the colour search finds: this picture keeps the full colour search."""
+    VISION["wrong"] += 1
+    if name is None or name in _FAST_OFF:
+        return
+    _FAST_OFF[name] = why[:160]
+    _FAST_OK.pop(name, None)
+    _FAST_STATE["dirty"] = True
+    log(f"  vision: the fast search missed '{name}' ({why}) - this picture keeps the full colour search")
+    _fast_save(force=True)
+
+
+def match_report(game, name, img=None):
+    """v396, for a picture a task could NOT find: (best colour score, size, x, y, text) over all its sizes, by
+    the full colour search. One line in the log / failure record then tells 'nearly there' (the button looks a
+    little different now, or the threshold is a hair too high) from 'not on this screen at all'. About one
+    second of work - only called for failures."""
+    try:
+        tc = _template(name)
+        if tc is None or tc[4] is None:
+            return (0.0, 0.0, 0.0, 0.0, "no such picture")
+        img = game.screenshot() if img is None else img
+        base = game.w / _template_meta(tc[1]).get(name, {}).get("width", game.w)
+        best, seen = None, set()
+        for sc in [base * f for f in (1.0, 0.92, 1.08, 0.85, 1.17)] + [base * (0.55 + 0.05 * i) for i in range(16)]:
+            if round(sc, 3) in seen:
+                continue
+            seen.add(round(sc, 3))
+            tpl = tc[4] if abs(sc - 1) < 0.02 else cv2.resize(tc[4], None, fx=sc, fy=sc,
+                                                              interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_LINEAR)
+            th, tw = tpl.shape[:2]
+            if th < 8 or tw < 8 or th > img.shape[0] or tw > img.shape[1]:
+                continue
+            _, mx, _, loc = cv2.minMaxLoc(cv2.matchTemplate(img, tpl, cv2.TM_CCOEFF_NORMED))
+            if best is None or mx > best[0]:
+                best = (float(mx), sc, (loc[0] + tw / 2) / img.shape[1], (loc[1] + th / 2) / img.shape[0], min(th, tw))
+        if best is None:
+            return (0.0, 0.0, 0.0, 0.0, "the picture does not fit this screen")
+        kind = ("nearly there" if best[0] >= 0.70 and best[4] >= LEARN_MIN_SIDE else "not on this screen")
+        return best[:4] + (f"best match {best[0]:.2f} at size {best[1]:.2f} near {best[2]:.3f},{best[3]:.3f} - {kind}",)
+    except Exception as e:
+        return (0.0, 0.0, 0.0, 0.0, f"no report ({e!r})")
+
+
+def vision_snapshot():
+    v = VISION
+    _fast_save()
+    return {"fast": v["fast"], "fast_searches": v["fast_n"], "colour_searches": v["exact_n"], "patches": v["verify_n"],
+            "checks": v["checks"], "wrong": v["wrong"], "same_screen": v["memo"], "full_colour_only": sorted(_FAST_OFF)[:30]}
+
 
 # v390: pictures and their meta.json were read from the disk on EVERY search (two file checks, a PNG decode and a
 # JSON parse each time). They are kept in memory now and looked at again only when the file changes.
@@ -1451,6 +2188,7 @@ def forget_templates(name=None):
     else:
         _TPL.pop(name, None)
     _TPL_META.clear()
+    _MEMO["res"] = {}
 
 
 # v390: the 'any size' search (16 extra sizes) ran for every picture that was not on the screen, again every
@@ -1458,7 +2196,7 @@ def forget_templates(name=None):
 # screen after a start took longer than the 10-minute watchdog, the bot restarted and began again. The list is kept
 # on the disk now and a picture gets its wide search every 2 hours (at once when its file is new or changed -
 # 'changed' is the file SIZE: an update rewrites every picture, so the file date says nothing).
-WIDE_EVERY = 7200
+WIDE_EVERY = 7200             # with the fast search (v396) one wide search costs ~0.1 s: _wide_every() says 10 min
 WIDE_FILE = os.path.join(BASE, "vision_wide.json")
 _WIDE = {"data": None, "saved": 0.0, "dirty": False}
 
@@ -1486,12 +2224,19 @@ def wide_flush(force=False):
             pass
 
 
+def _wide_every(name):
+    """Seconds between two 'any size' searches of one picture: 10 minutes while the fast search does them (a
+    picture whose real size was not on the screen the first time is not missed for 2 hours), 2 hours when they
+    cost a full colour search each."""
+    return 600 if VISION["fast"] and name not in _FAST_OFF else WIDE_EVERY
+
+
 def _wide_due(key, name, size=0):
     data = _wide_data()
     now = time.time()
     k = f"{key}|{name}"
     e = data.get(k)
-    if isinstance(e, list) and len(e) == 2 and e[1] == size and 0 <= now - e[0] < WIDE_EVERY:
+    if isinstance(e, list) and len(e) == 2 and e[1] == size and 0 <= now - e[0] < _wide_every(name):
         return False
     data[k] = [int(now), size]                               # int(): never a moment in the future
     _WIDE["dirty"] = True
@@ -1499,8 +2244,34 @@ def _wide_due(key, name, size=0):
     return True
 
 
+def _scales_clean_once():
+    """v396: the sizes learned so far came from the loose rule and several are false (see _search). Forget them
+    once - the right ones are found again within minutes by the stricter 'any size' search - and let that search
+    run again for every picture."""
+    mark = os.path.join(BASE, f"vision_rules_v{SCALES_RULES}.txt")
+    if os.path.exists(mark):
+        return
+    try:
+        old = load_json(SCALE_FILE, {}) or {}
+        n = sum(len([k for k in v if not str(k).startswith("_")]) for v in old.values() if isinstance(v, dict))
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} forgot {n} learned sizes: "
+                    + json.dumps({k: {a: b for a, b in v.items() if not str(a).startswith('_')}
+                                  for k, v in old.items() if isinstance(v, dict)})[:4000] + "\n")
+        if n:
+            save_json(SCALE_FILE, {})
+            log(f"  vision: {n} picture sizes learned under the old loose rule were forgotten (several were false) "
+                "- they are learned again under the strict rule")
+        _WIDE["data"], _WIDE["dirty"] = {}, True
+        wide_flush(force=True)
+    except Exception:
+        pass
+
+
 def _scale_table():
     if _SCALES["data"] is None or time.time() - _SCALES["t"] > 300:
+        if _SCALES["data"] is None:
+            _scales_clean_once()
         _SCALES["data"] = load_json(SCALE_FILE, {}) or {}
         _SCALES["t"] = time.time()
     return _SCALES["data"]

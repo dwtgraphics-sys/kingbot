@@ -199,6 +199,11 @@ def ensure_game_running(sleep):
             press_launcher_start()          # launcher open but game not started: press START
         if find_window():
             log("Game window opened. Waiting for the game to load ...")
+            try:
+                import common as _cm
+                _cm.RELOAD_AT[0] = time.time() + 75          # v396: the title screen is possible from now on
+            except Exception:
+                pass
             sleep(20)
             click_to_start(sleep)           # v171: banner band, then the middle of the screen
             sleep(55)                       # loading screens

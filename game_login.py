@@ -230,6 +230,7 @@ class LoginWin:
             self.w, self.h = user32.GetSystemMetrics(78), user32.GetSystemMetrics(79)
         else:
             self.x, self.y, self.w, self.h = client_rect(self.hwnd)
+            common.input_target(self.hwnd)                   # v396: the wheel / drag guard knows this window
 
     def to_screen(self, rx, ry):
         sx = int(round(self.x + rx * self.w))
@@ -358,8 +359,14 @@ def _center(b):
     return (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
 
 
-def _type(text, clear_first=True):
+def _type(text, clear_first=True, win=None):
+    """Type into the box that was just clicked. v396 SAFETY: the email / code is typed only while the Log In
+    window (or the game) holds the keyboard - never into another program that came to the front.
+    Returns False when nothing was typed."""
     import pyautogui
+    if win is not None and not getattr(win, "full", False) and common.keys_blocked(win.hwnd, "typing"):
+        log("  ! game login: the Log In window does not have the keyboard - nothing was typed")
+        return False
     if clear_first:
         pyautogui.hotkey("ctrl", "a")
         time.sleep(0.1)
@@ -367,6 +374,7 @@ def _type(text, clear_first=True):
         time.sleep(0.1)
     pyautogui.write(str(text), interval=0.04)
     time.sleep(0.3)
+    return True
 
 
 def _safe_texts(boxes):
@@ -425,7 +433,9 @@ def send_email(email, agree=False):
         set_stage("need_email", "لم أجد خانة البريد في نافذة الدخول")
         return "failed: email box not found"
     win.click_px(*_center(box)); time.sleep(0.5)
-    _type(email)
+    if _type(email, win=win) is False:
+        set_stage("need_email", "نافذة الدخول ليست في المقدمة — أعد المحاولة")
+        return "failed: login window not in front"
     log("  game login: email typed")
     get, boxes = _look(win, ("get code", "resend", "send code", "get verification"), scrolls=(0, -3, -3))
     if not get:
@@ -529,7 +539,9 @@ def send_code(code, agree=False):
         return "failed: code box not found"
     cx, cy = _center(box)
     win.click_px(min(cx, box[0] + 40), cy); time.sleep(0.5)     # left part of the box, away from Get Code
-    _type(code)
+    if _type(code, win=win) is False:
+        set_stage("code_sent", "نافذة الدخول ليست في المقدمة — أعد إرسال الكود")
+        return "failed: login window not in front"
     _tick_agreement(win)
     # v309: older SDK windows say START, SDK 1.2.6 says "Login Now" (also "Log In Now" / "Sign In")
     start, _ = _look(win, ("start", "login now", "log in now", "loginnow", "sign in", "log in"), exact=True, scrolls=(0, -3))

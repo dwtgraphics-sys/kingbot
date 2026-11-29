@@ -141,6 +141,12 @@ LESSONS = [
      "cause": "مشغّل اللعبة (START / Pre-Download) ظهر فوق اللعبة، فكانت الصور والضغطات تذهب إليه.",
      "fix": "يصغّر البوت المشغّل دون أي ضغطة عليه ويعيد اللعبة للأمام قبل كل مهمة.",
      "owner": ""},
+    {"id": "game_covered", "since": 396, "env": True,
+     "match": r"covered by another window",
+     "handled": r"covered by another window - brought to the front|another window is on top of the game",
+     "cause": "نافذة برنامج آخر على السيرفر (مثل تطبيق Claude أو متصفح) فوق نافذة اللعبة، فلا يرى البوت اللعبة وكانت ضغطاته وكتابته ستذهب إلى ذلك البرنامج.",
+     "fix": "قبل كل ضغطة أو مفتاح يسأل البوت ويندوز: أي نافذة هنا؟ إن كانت لبرنامج آخر يرفع اللعبة للأمام، وإن بقيت مغطاة لا يضغط ولا يكتب شيئاً، يوقف الجولة وينتظر دقيقتين ثم يحاول من جديد.",
+     "owner": "صغّر أو أغلق النافذة التي تغطي اللعبة على السيرفر."},
     {"id": "obs_runtime", "since": 319, "env": True,
      "match": r"MSVCP140_1|Visual C\+\+ runtime|OBS closed right after starting",
      "handled": r"Visual C\+\+ runtime installed|closed .* OBS error window",
@@ -395,6 +401,11 @@ def upload(force=False):
         import control, server_config
         with _lock:
             d = json.loads(json.dumps(_load()))
+        try:                                                 # v396: no secret in anything that leaves the server
+            from common import redact
+            d = json.loads(redact(json.dumps(d, ensure_ascii=False)))
+        except Exception:
+            pass
         for i in d["incidents"].values():
             i.pop("shot_ts", None)
         d["updated"] = _now()

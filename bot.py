@@ -257,6 +257,15 @@ def game_gone_error(e):
     return "Game window closed" in repr(e)
 
 
+COVER_NOTE = [0.0]
+
+
+def covered_error(e):
+    """v396: another program's window stays on top of the game (common.GameCovered). The bot did not click or
+    type into it; the round stops and is tried again in 2 minutes. A state of the server, not a code fault."""
+    return "covered by another window" in repr(e)
+
+
 def watch_error(prefix, e):
     """Log a watchdog failure without flooding log.txt.
 
@@ -2037,14 +2046,26 @@ def one_round(settings):
         if smart.signed_out():                               # v258: signed out from the dashboard - end the round
             log("Signed out of the game - the rest of this round is skipped.")
             return
-        try:
-            recover_screen(g)
-        except Exception as e:
-            if no_screen_error(e) or game_gone_error(e):     # v317/v320: no screen / no game - stop the round now,
-                raise                                        # do not start the next activity blind
         every = task_every(t)
         state = load_json(TASK_STATE_FILE, {})
         today = datetime.datetime.utcnow().strftime("%Y-%m-%d")
+        # v396: an activity that will not run now needs no look at the screen. The screen was 'recovered' before
+        # EVERY entry of the list - also the ones answered with 'not due yet' / 'already done today' (about 600
+        # of 1500 on vps-04 in two days, ~5 s and a blind X / BACK search each). Only the red-dot rule needs the
+        # screen, so only activities that have a HUD button keep the old order.
+        if not (name in BADGE_OF and time.time() - BADGE_RUN.get(name, 0) > 45 * 60):
+            if name in DAILY_ONCE and state.get(daily_key(name)) == today:
+                log(f"  - {name}: already done today (game day {today})")
+                continue
+            if every and time.time() < state.get(name, 0):
+                nxt = datetime.datetime.fromtimestamp(state[name])
+                log(f"  - {name}: not due yet (next at {nxt:%H:%M})")
+                continue
+        try:
+            recover_screen(g)
+        except Exception as e:
+            if no_screen_error(e) or game_gone_error(e) or covered_error(e):   # v317/v320/v396: no screen / no game /
+                raise                                        # game covered - do not start the next activity blind
         dot = False                                          # v389 owner rule: a red dot on the game button means
         if name in BADGE_OF and time.time() - BADGE_RUN.get(name, 0) > 45 * 60:   # a reward waits there - go now
             try:
@@ -2084,6 +2105,11 @@ def one_round(settings):
             continue
         if name not in routines and name not in smart.SMART:
             _unknown_routine(name)
+            continue
+        rest = backoff_wait("task:" + name)                  # v396: it failed 3+ times in a row - it rests
+        if rest > 0 and not RUN_NOW[0]:
+            log(f"  - {name}: resting after repeated failures (next try at "
+                f"{datetime.datetime.fromtimestamp(time.time() + rest):%H:%M})")
             continue
         times = t.get("times", 1)
         t = dict(t)
@@ -2135,12 +2161,21 @@ def one_round(settings):
                         brain.record("fail", brain.last_warning() or f"{name} returned False", task=name)
                     except Exception:
                         pass
+                if ok is False:                              # v396: 3 failures in a row -> a rest that doubles
+                    rest = backoff_fail("task:" + name)
+                    if rest:
+                        log(f"  {name}: failed again - it rests {rest / 60:.0f} minutes before the next try "
+                            "(new settings or 'run now' end the rest)")
+                else:
+                    backoff_ok("task:" + name)
             except (Stop, NewSettings, SystemExit, pyautogui.FailSafeException):
                 raise
             except Exception as e:
-                if no_screen_error(e) or game_gone_error(e):    # v317/v320: not a code fault - the round
-                    why = "no screen" if no_screen_error(e) else "game closed"   # loop reconnects / reopens
+                if no_screen_error(e) or game_gone_error(e) or covered_error(e):   # v317/v320/v396: not a code
+                    why = ("no screen" if no_screen_error(e) else                   # fault - the round loop
+                           "game covered" if covered_error(e) else "game closed")   # reconnects / reopens / waits
                     log(f"  {name}: stopped - " + ("the server screen is not available" if why == "no screen"
+                                                   else "another window covers the game" if why == "game covered"
                                                    else "the game window closed (it will be reopened)"))
                     TASK_RESULT[name] = {"at": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
                                          "ok": False, "result": why}
@@ -2546,6 +2581,15 @@ def main():
                     else:
                         log("  Kingbot cannot see or click the game now. Waiting 5 minutes ...")
                         idle(300, state="no_screen")
+                elif covered_error(e):                       # v396: nothing was clicked or typed into that window
+                    log(f"! {e} - waiting 2 minutes, then the game is lifted to the front again")
+                    if time.time() - COVER_NOTE[0] > 3600:   # one dashboard note per hour, not one every 2 minutes
+                        COVER_NOTE[0] = time.time()
+                        try:
+                            smart.notify("warn", "نافذة برنامج آخر تغطي اللعبة على السيرفر — البوت ينتظر ولا يضغط على شيء")
+                        except Exception:
+                            pass
+                    idle(120, state="no_screen")
                 else:
                     import traceback
                     kb_guard.error(f"round: {e!r}")
@@ -2583,6 +2627,7 @@ def main():
                  last_round=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
         except NewSettings:
             log("New settings received from dashboard.")
+            backoff_reset("new settings")                    # v396: the owner changed something - try everything again
             continue
         except ArmyBack:
             log("An army came back to the city. Starting a round to send it out again.")

@@ -192,7 +192,17 @@ def _gh_request(path, method="GET", payload=None):
         log(f"! GitHub API {method} {path} error: {e}")
         return None
 
+_ISO_WARN = {"at": 0.0}
+
+
 def _gh_put_bytes(path, raw_bytes, message):
+    if not server_config.own_path(path):                 # v396 isolation: only this server's own folder
+        import time as _t
+        if _t.time() - _ISO_WARN["at"] > 600:
+            _ISO_WARN["at"] = _t.time()
+            log(f"! SAFETY: refused to write '{str(path)[:80]}' - it is outside this server's folder "
+                f"({server_config.server_id()})")
+        return False
     existing = _gh_request(path, "GET")
     sha = existing.get("sha") if isinstance(existing, dict) else None
     body = {
@@ -525,6 +535,11 @@ class Control:
                                           for k, v in _scale_table().items()}
             except Exception:
                 pass
+        except Exception:
+            pass
+        try:                                            # v396: no secret in anything that leaves the server
+            from common import redact
+            status = json.loads(redact(json.dumps(status, ensure_ascii=False)))
         except Exception:
             pass
         _gh_put_bytes(server_config.path("status"), json.dumps(_seal_json(status, PUBLIC_STATUS), ensure_ascii=False, indent=2).encode("utf-8"), "bot: status")

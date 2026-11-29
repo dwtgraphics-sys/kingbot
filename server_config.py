@@ -157,6 +157,30 @@ def me():
     return dict(s)
 
 
+def own_path(p, sid=None):
+    """v396 isolation: True when a path in kingbot-syn belongs to THIS server - servers/<id>/..., history/<id>/...
+    or, for the main server only, its old places (control/, outbox/). servers/index.json comes from the
+    repository; a wrong line there (or a wrong path built anywhere in the bot) must never make one server read
+    another server's settings or write over its status, pictures and memory."""
+    sid = sid or server_id()
+    p = str(p or "")
+    if not p or p.startswith("/") or "\\" in p or ":" in p or any(seg in ("", ".", "..") for seg in p.split("/")):
+        return False
+    if p.startswith(f"servers/{sid}/") or p.startswith(f"history/{sid}/"):
+        return True
+    return sid == DEFAULT_ID and p.split("/", 1)[0] in ("control", "outbox")
+
+
 def path(kind):
     """kind = control | status | screen"""
-    return me().get(kind) or BUILTIN[DEFAULT_ID][kind]
+    sid = server_id()
+    p = me().get(kind) or BUILTIN[DEFAULT_ID][kind]
+    if own_path(p, sid):
+        return p
+    canon = {"control": f"servers/{sid}/control.json", "status": f"servers/{sid}/outbox/status.json",
+             "screen": f"servers/{sid}/outbox/screen.jpg"}.get(kind) or BUILTIN[DEFAULT_ID][kind]
+    if time.time() - _ERR.get("iso", 0.0) > 1800:
+        _ERR["iso"] = time.time()
+        _log(f"! SAFETY: servers/index.json gives this server ({sid}) the {kind} path '{str(p)[:80]}' - that is "
+             f"outside its own folder; using {canon}")
+    return canon
