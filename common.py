@@ -1018,6 +1018,17 @@ def window_capture(game):
         except Exception:                                # v375: no screen to compare with (RDP closed) - do not switch on
             CAPTURE["checked"] = False                   # blind; use the window picture now and compare next time
             return frame
+        if diff > 30:                                    # v390: another window lay over the game (29 Nov: the bot saw
+            try:                                         # that window instead of the game for 10 minutes) - lift the
+                raise_window(game.hwnd); time.sleep(0.6)  # game above it and compare once more
+                ref = cv2.cvtColor(np.array(ImageGrab.grab(bbox=(game.x, game.y, game.x + game.w, game.y + game.h),
+                                                           all_screens=True)), cv2.COLOR_RGB2BGR)
+                d2 = float(np.abs(ref.astype(np.int16) - frame.astype(np.int16)).mean())
+                if d2 <= 30:
+                    log(f"  the game window was covered by another window - brought to the front (difference {diff:.0f} -> {d2:.0f})")
+                    diff = d2
+            except Exception:
+                pass
         if diff > 30:                                    # maybe something covered the game - check again in 2 h
             CAPTURE["checked"], CAPTURE["off_until"] = False, time.time() + 7200
             log(f"  ! window capture does not match the screen (difference {diff:.0f}) - screen grab for 2 hours")
@@ -1025,6 +1036,15 @@ def window_capture(game):
         CAPTURE["mode"] = "window"
         log(f"  window capture on: the game is read from its own window (difference to the screen {diff:.0f})")
     return frame
+
+
+def raise_window(hwnd):
+    """Put the window above all others without stealing the keyboard (topmost on, then off again)."""
+    try:
+        for z in (-1, -2):                               # HWND_TOPMOST, HWND_NOTOPMOST
+            user32.SetWindowPos(hwnd, z, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)   # NOSIZE|NOMOVE|NOACTIVATE|SHOW
+    except Exception:
+        pass
 
 
 class Game:
@@ -1049,6 +1069,7 @@ class Game:
         activate(self.hwnd)
         self.refresh()
         if user32.GetForegroundWindow() != self.hwnd:
+            raise_window(self.hwnd)                      # v390: at least above every other window, so it is seen
             log("  ! game window is not in front; clicks may not reach it")
 
     def describe(self):
