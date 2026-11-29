@@ -6535,7 +6535,8 @@ def read_profile(g, sleep):
                     prof["tag"], prof["alliance"] = m.group(1), upfix(m.group(2).strip())
                 else:
                     prof["tag"], prof["alliance"] = "", upfix(al)
-            elif low.startswith("po") and "power" not in prof:
+            elif "power" not in prof and (low.startswith(("po", "pc", "p0", "pw")) or
+                                          (low[:1] == "p" and re.search(r"[vwn]er", low[:7]))):   # v385: OCR 'Pcnver
                 m0 = re.search(r"(\d{1,3}(?:[,.]\d{3})+|\d+)\s*$", ln)     # v363: small accounts (4,287) too
                 prof["power"] = num(ln) or (int(re.sub(r"\D", "", m0.group(1))) if m0 else None) or num(val_at(i))
             elif low.startswith("kil") or low.startswith("ki11"):
@@ -6606,20 +6607,35 @@ def _march_icons(img):
             if 5 <= ww <= 16 and 5 <= hh <= 16 and a >= 18 and 0.5 <= ww / max(1, hh) <= 2:
                 found.append(((y + hh / 2) / h + 0.17, name))
     found.sort()
-    out = []
-    for y, name in found:                                   # one icon per card (cards are >= 0.05 apart)
-        if out and y - out[-1][0] < 0.035:
-            if out[-1][1] == "return" and name != "return":   # a gold frame was taken first
-                out[-1] = (y, name)
-            continue
-        out.append((y, name))
-    sure = [y for y, n in out if n != "return"]
-    if len(sure) >= 2:                                      # keep only icons on the card grid
-        import statistics
-        dy = statistics.median([b - a for a, b in zip(sure, sure[1:])])
-        if 0.04 < dy < 0.11:
-            y0 = sure[0]
-            out = [(y, n) for y, n in out if y >= y0 - 0.005 and abs(((y - y0) / dy) - round((y - y0) / dy)) * dy < 0.012]
+    # v385: keep the regular card grid with the most icons (a green bit of a portrait is not on it)
+    best = []
+    ys = [y for y, _ in found]
+    for a in range(len(found)):
+        for b in range(a + 1, len(found)):
+            dy = ys[b] - ys[a]
+            if not 0.045 < dy < 0.11:
+                continue
+            for k0 in (1, 2, 3):
+                step = dy / k0
+                if step < 0.045:
+                    break
+                grid = {}
+                for y, n in found:
+                    q = (y - ys[a]) / step
+                    if q > -0.2 and abs(q - round(q)) * step < 0.012:
+                        kk = int(round(q))
+                        if kk not in grid or (grid[kk][1] == "return" and n != "return"):
+                            grid[kk] = (y, n)
+                if len(grid) > len(best):
+                    best = [grid[k] for k in sorted(grid)]
+    if best and len(best) >= 2:
+        out = best
+    else:
+        out = []
+        for y, name in found:
+            if out and y - out[-1][0] < 0.035:
+                continue
+            out.append((y, name))
     _MI_CACHE.update(id=id(img), v=out)
     return out
 
@@ -6763,15 +6779,16 @@ def read_marches(g, sleep):
         return True
     img = g.screenshot(); h, w = img.shape[:2]
     n, mx = _march_count(img)
+    icons0 = _march_icons(img)                               # v385: the cards where they really are
     if n is None:
-        # count the cards by their status icons
-        n = 0
-        while n < 5 and _march_status(img, n) != "march":
-            n += 1
+        n = len(icons0) if icons0 else 0
+        if not n:
+            while n < 5 and _march_status(img, n) != "march":
+                n += 1
     out = []
     for k in range(int(n or 0)):
         img = g.screenshot()
-        cy = MARCH_Y0 + MARCH_DY * k
+        cy = (icons0[k][0] - 0.026) if k < len(icons0) else MARCH_Y0 + MARCH_DY * k
         st = _march_status(img, k)
         por = img[int((cy - 0.026) * h):int((cy + 0.026) * h), int(0.945 * w):int(0.99 * w)]
         av = ""

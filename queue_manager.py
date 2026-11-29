@@ -475,8 +475,16 @@ def close_panel(g, sleep):
 def _scroll(g, sleep, up=False):
     import smart
     a, b = (0.35, 0.75) if up else (0.75, 0.45)
-    smart._drag(g, 0.085, a, 0.085, b)
-    sleep(1.3)
+    smart._drag(g, 0.085, a, 0.085, b, dur=0.9)
+    sleep(0.8)
+    try:                                       # v385: the drag alone did not move the list (3 identical pages,
+        import pyautogui                       # Material Production never read) - the mouse wheel over the panel too
+        sx, sy = g.to_screen(0.085, 0.60)
+        pyautogui.moveTo(sx, sy)
+        pyautogui.scroll((3 if up else -3) * 120)
+    except Exception:
+        pass
+    sleep(1.0)
 
 
 def scan(g, sleep, publish=True, force=False, sections=("train",)):
@@ -981,6 +989,15 @@ TRAIN_NORES = {"at": 0, "until": 0}      # v314: when training failed for lack o
 TRAIN_NORES_WAIT = 60 * 60
 
 
+def _shot(g, name):
+    try:
+        import cv2, os
+        from common import BASE
+        cv2.imwrite(os.path.join(BASE, "claude_out", name), g.screenshot())
+    except Exception:
+        pass
+
+
 def train_unit(g, sleep, unit, tier=4):
     """Unit Training row (infantry / archer / cavalry / siege) -> Train -> tier -> TRAIN (never INSTANT)."""
     from common import close_gem_dialogs
@@ -991,6 +1008,7 @@ def train_unit(g, sleep, unit, tier=4):
             return False
         if window_open(g, ("training", "train")):
             break
+        _shot(g, f"qm_train_fail_{unit}.png")                 # v385: what the tap really opened
         log(f"    ! train: {unit}: the training window did not open (title '{window_title(g)[:40]}')"
             + (" - trying once more" if attempt == 0 else ""))
         smart.recover_screen(g)
@@ -1008,6 +1026,7 @@ def train_unit(g, sleep, unit, tier=4):
         return "no_res"                                      # v314: gems asked = not enough resources
     t2 = window_title(g)
     if "training" in t2:
+        _shot(g, f"qm_train_nores_{unit}.png")
         log(f"    ! train: {unit}: the window is still open (not enough resources?) - closing")
         close_window(g, sleep)
         return "no_res"
