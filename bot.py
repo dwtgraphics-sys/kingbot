@@ -1447,6 +1447,8 @@ def _do_action(g, req):
             kw = {k: v for k, v in params.items() if k in ok_args}
             log(f"  run_task: {routine} once now {kw}")
             fn(g, sleep, **kw)
+        elif do == "recall_armies":                              # v387: dashboard - armies camped on the map go home
+            smart.recall_armies(g, sleep)
         elif do == "switch_character":
             prev = load_json(ROT_FILE, {}).get("name") or _active_char()
             res = smart.switch_character(g, sleep, name=req.get("name", ""), kingdom=req.get("kingdom", ""))

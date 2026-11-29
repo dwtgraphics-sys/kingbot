@@ -3223,6 +3223,18 @@ def _recall_extra_armies(g, sleep, keep):
     return sent
 
 
+def recall_armies(g, sleep):
+    """v387 dashboard: every army camped (standing by) on the map goes home, so the bot is free for other tasks."""
+    if _in_city(g) or not _on_map(g):
+        press_key("space"); sleep(6)
+    n = _recall_extra_armies(g, sleep, 0)
+    log(f"  recall_armies: {n} army(ies) sent back to the city")
+    return n
+
+
+SMART["recall_armies"] = recall_armies
+
+
 def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1, need_qin=False, dry_run=False,
                       chain=True, use_ap_items=False, max_attacks=30, wait_between=40, commander1="", commander2="",
                       troops=100000, troop_type="archer", marches=1, extra_marches=None):
