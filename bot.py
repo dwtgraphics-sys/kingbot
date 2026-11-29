@@ -1689,7 +1689,8 @@ def _active_char():
 def _rot_status(slot, until, note=""):
     import control
     since = load_json(ROT_FILE, {}).get("since")
-    control.CITY["rotation"] = {"char": slot.get("name") if slot else None, "preset": (slot or {}).get("preset") or "",
+    control.CITY["rotation"] = {"char": slot.get("name") if slot else None,
+                                "preset": ((slot or {}).get("preset") or "") if (ctl.data or {}).get("use_presets") else "",
                                 "until": datetime.datetime.fromtimestamp(until).astimezone().isoformat(timespec="seconds") if until else None,
                                 "since": datetime.datetime.fromtimestamp(since).astimezone().isoformat(timespec="seconds") if since else None,
                                 "note": note}
@@ -1783,6 +1784,8 @@ def mark_active_char(name, settings=None, prev=None):
 
 def _apply_preset(settings, slot):
     eff = dict(settings)
+    if not settings.get("use_presets"):                   # v396 (owner): every character follows the dashboard's
+        return eff                                        # activities list - saved profiles are not applied any more
     pname = (slot or {}).get("preset") or ""
     p = (settings.get("presets") or {}).get(pname)
     if pname and not p:
@@ -1958,6 +1961,16 @@ def rotation_settings(settings):
 
 
 UNKNOWN_ONCE = {}
+ROUND_SIG = [None]
+
+
+def _tasks_sig(d):
+    """The dashboard's activities list as one text (to see a change in the middle of a round)."""
+    try:
+        import json
+        return json.dumps((d or {}).get("tasks") or [], sort_keys=True, ensure_ascii=False)
+    except Exception:
+        return None
 
 
 TASK_RESULT = {}          # v252: routine -> {at, ok, result} of its last run (status.json city.task_results)
@@ -2002,7 +2015,7 @@ def conduct_hold(settings):
 
 
 def one_round(settings):
-
+    ROUND_SIG[0] = _tasks_sig(ctl.data)
     routines = load_json(ROUTINES_FILE, {})
     import game_launcher
     if not game_launcher.ensure_game_running(sleep):
@@ -2274,6 +2287,9 @@ def one_round(settings):
             if changed and not ctl.data.get("running", True):
                 log("Paused from dashboard.")
                 return
+            if _tasks_sig(ctl.data) != ROUND_SIG[0]:         # v396: the activities list was changed in the dashboard -
+                log("Activities changed in the dashboard - starting a new round with the new list now.")
+                return                                       # no waiting for the old round to finish
         sleep(t.get("pause_after", 3))
 
 
