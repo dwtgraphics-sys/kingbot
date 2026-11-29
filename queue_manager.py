@@ -1018,6 +1018,21 @@ def train_unit(g, sleep, unit, tier=4):
         tier = max(1, min(5, int(tier)))
     except Exception:
         tier = 4
+    try:                                     # v386: a tier not researched yet has a gray portrait (W85: tier IV
+        import cv2                           # Chu-Ko-Nu locked -> "You must first research" -> nothing trained)
+        img = g.screenshot(); hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV); H, W = img.shape[:2]
+        def _open(t):
+            x, y = rel(g, TIER_DX[t], -94, img); x, y = int(x * W), int(y * H)
+            return hsv[max(0, y - 12):y + 12, max(0, x - 12):x + 12, 1].mean() > 40
+        best = next((t for t in range(tier, 0, -1) if _open(t)), None)
+        if best is None:
+            log(f"    ! train: {unit}: no unlocked tier seen - closing"); _shot(g, f"qm_train_tiers_{unit}.png")
+            close_window(g, sleep); return False
+        if best != tier:
+            log(f"    train: {unit}: tier {tier} is not researched yet - training tier {best}")
+        tier = best
+    except Exception as e:
+        log(f"    train: tier check failed ({e})")
     g.click_rel(*rel(g, TIER_DX[tier], -94)); sleep(1.5)
     g.click_rel(*rel(g, 175, 118)); sleep(3)               # TRAIN (the blue button on the right)
     if close_gem_dialogs(g):
