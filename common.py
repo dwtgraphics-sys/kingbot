@@ -599,6 +599,11 @@ def recover_screen(g=None, tries=4):
                         log("  ! 'Exit the game?' was open - CANCEL not read, waiting")
                     time.sleep(2)
                     continue
+                if any(k in t for _, t in tl for k in ("special offer", "supply depot", "value bundle", "season bounty",
+                                                       "road to greatness", "recharge")):
+                    log("  ! the bundles / recharge page was open - leaving it with the back arrow (nothing bought)")
+                    g._click_absolute(0.022, 0.040); time.sleep(2.5)       # v394: grey arrow, top left
+                    continue
                 c = next((b for b, t in tl if "click to start" in t), None)
                 if c:
                     log("  game start screen (read) - pressing 'Click to Start'")
