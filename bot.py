@@ -1187,7 +1187,9 @@ def session_watch(every=60):
     return kb_guard.session_guard(log, after_ok=_after_console)
 
 
-BADGE_OF = {"alliance_gifts": "alliance", "alliance_center": "alliance", "mails": "mail", "read_mail": "mail",
+# v395: the alliance button is not here - its dot is nearly always on (help / war counts), the bot went in every
+# 45 min; Gifts and Territory are checked by their own dots inside the window on the normal schedule
+BADGE_OF = {"mails": "mail", "read_mail": "mail",
             "events": "events", "event_claims": "events", "vip_chests": "vip"}     # commanders / settings dots: ignored
 BADGE_RUN = {}
 
