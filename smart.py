@@ -964,55 +964,78 @@ def _ally_open(g, sleep):
     return False
 
 
-def alliance_center(g, sleep, gifts=True, territory=True, tech_look=True):
-    """Alliance window (keyboard O): Gifts > Rare + Normal > CLAIM ALL; Territory > CLAIM resource earnings;
-    Technology > page picture kept (donating from the Queue Overview, see alliance_tech)."""
+def _ally_close(g, sleep):
+    """Close the window on top (its X), then whatever else is left."""
+    x = g.find_image("btn_x", 0.8) or g.find_image("btn_x2", 0.8)
+    if x:
+        g.click_rel(*x[0]); sleep(1.5)
+    recover_screen(g)
+
+
+def _blue_in(img, x0, x1, y0, y1, min_area=250):
+    import cv2
+    h, w = img.shape[:2]
+    hsv = cv2.cvtColor(img[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)], cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (95, 120, 170), (110, 255, 255))
+    n, _, st, cen = cv2.connectedComponentsWithStats(m)
+    best = max(range(1, n), key=lambda k: st[k][4], default=None)
+    if best is None or st[best][4] < min_area:
+        return None
+    return x0 + cen[best][0] / w, y0 + cen[best][1] / h
+
+
+def alliance_center(g, sleep, gifts=True, territory=True, tech=True):
+    """v380 (owner's order, 29 Nov): keyboard O opens the Alliance window, then
+    1) Gifts: Normal + Rare tabs > CLAIM ALL, and the big chest (Treasure) when it can be opened;
+    2) Technology: the officer-recommended skill > blue DONATE with resources (never gems, never RESEARCH);
+    3) Territory: CLAIM the territory resource earnings at the top."""
     import cv2
     from common import BASE
     if not _ally_open(g, sleep):
         return "retry"
     if gifts:
         g.click_rel(*_ally_btn(g, "ally_btn_gifts", (0.724, 0.530))); sleep(3)
-        for tab in ((0.654, 0.386), (0.515, 0.386)):         # Rare, Normal
+        for name, tab in (("Normal", (0.515, 0.350)), ("Rare", (0.655, 0.350))):
             g.click_rel(*tab); sleep(1.5)
-            claim = find_element(g, "claim_button")
-            g.click_rel(*(claim or (0.755, 0.385))); sleep(3)
+            g.click_rel(0.755, 0.357); sleep(3)             # CLAIM ALL (top right of the list)
             _confirm_popup(g, sleep)
-        g.click_rel(0.757, 0.270); sleep(2)                  # close gifts
-        log("  alliance_center: alliance gifts claimed")
-        if not _ally_window_open(g):
-            _ally_open(g, sleep)
-    if territory:
-        g.click_rel(*_ally_btn(g, "ally_btn_territory", (0.596, 0.530))); sleep(3)
+            log(f"    alliance gifts: {name} - CLAIM ALL pressed")
+        img = g.screenshot()
+        chest = _blue_in(img, 0.26, 0.42, 0.62, 0.82)       # the big chest's button shows once it can be opened
+        if chest:
+            g.click_rel(*chest); sleep(3)
+            _confirm_popup(g, sleep)
+            log("  alliance_center: the big alliance chest opened")
         try:
-            cv2.imwrite(os.path.join(BASE, "claude_out", "ally_territory_page.png"), g.screenshot())
+            cv2.imwrite(os.path.join(BASE, "claude_out", "ally_gifts_page.png"), g.screenshot())
         except Exception:
             pass
-        c = find_icon(g, "ally_claim", 0.6, 1.8, 13, 0.75) or None
-        c = (c[0], c[1]) if c else ((g.find_image("btn_territory_claim", 0.8) or [None])[0])
-        if c:
-            g.click_rel(*c); sleep(2.5)
-            _confirm_popup(g, sleep)
-            log("  alliance_center: territory resources claimed")
-        else:
-            log("  - alliance_center: no territory CLAIM button (nothing to claim now)")
+        log("  alliance_center: alliance gifts claimed")
+        _ally_close(g, sleep)
+    if tech:
+        try:
+            r = alliance_tech(g, sleep)
+            log(f"  alliance_center: technology donation done ({r})")
+        except Exception as e:
+            log(f"  ! alliance_center: technology donation failed: {e!r}")
         recover_screen(g)
-    if tech_look:
+    if territory:
         if _ally_open(g, sleep):
-            g.click_rel(*_ally_btn(g, "ally_btn_tech", (0.560, 0.640))); sleep(3)
+            g.click_rel(*_ally_btn(g, "ally_btn_territory", (0.596, 0.530))); sleep(3)
+            img = g.screenshot()
             try:
-                cv2.imwrite(os.path.join(BASE, "claude_out", "ally_tech_page.png"), g.screenshot())
+                cv2.imwrite(os.path.join(BASE, "claude_out", "ally_territory_page.png"), img)
             except Exception:
                 pass
-            rec = find_icon(g, "ally_tech_recommended", 0.6, 1.6, 11, 0.70)
-            if rec:                                          # v378: the skill the officers recommend
-                log(f"    alliance: recommended skill at {rec[0]:.3f},{rec[1]:.3f} - opening it (picture kept, nothing donated yet)")
-                g.click_rel(rec[0] - 0.02, rec[1] + 0.06); sleep(3)
-                try:
-                    cv2.imwrite(os.path.join(BASE, "claude_out", "ally_tech_donate.png"), g.screenshot())
-                except Exception:
-                    pass
-            recover_screen(g)
+            c = find_icon(g, "ally_claim", 0.6, 1.8, 13, 0.72, img=img)
+            c = (c[0], c[1]) if c else _blue_in(img, 0.60, 0.85, 0.12, 0.30, 400)   # CLAIM at the top right (BUILD buttons are lower - never)
+            if c:
+                g.click_rel(*c); sleep(2.5)
+                _confirm_popup(g, sleep)
+                log("  alliance_center: territory resources claimed")
+            else:
+                log("  - alliance_center: no territory CLAIM button (nothing to claim now)")
+            _ally_close(g, sleep)
     recover_screen(g)
     return True
 
