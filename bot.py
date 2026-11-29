@@ -1955,15 +1955,14 @@ def one_round(settings):
     mt = settings.get("merchant_tavern") or {}              # TASK-11: Mysterious Merchant & Tavern chests
     if isinstance(mt, dict) and mt:
         for t in tasks:
-            if t.get("routine") == "tavern" and "tavern_free_chests" in mt:
-                t["enabled"] = bool(mt.get("tavern_free_chests"))
+            # v378: the tavern's on/off is the activity-list switch only (tavern_free_chests used to override it,
+            # so a tavern switched off in the list came back on)
             if t.get("routine") == "merchant":
                 t["free_refresh"] = bool(mt.get("merchant_free_refresh"))   # resources only - always, not a choice
     eh = settings.get("events_hunter") or {}                 # TASK-10: Sunset Canyon & Guardians hunter
     if isinstance(eh, dict) and eh:
-        for t in tasks:
-            if t.get("routine") == "sunset_canyon" and "sunset_canyon_enabled" in eh:
-                t["enabled"] = bool(eh.get("sunset_canyon_enabled"))
+        # v378: Sunset Canyon on/off = the activity-list switch only (sunset_canyon_enabled used to override it:
+        # vps-01 had the canyon off in the list but it still ran)
         if eh.get("guardians_enabled") and not any(t.get("routine") == "hunt_guardians" for t in tasks):
             tasks.append({"routine": "hunt_guardians", "times": 1, "enabled": True,
                           "max_attacks": int(eh.get("guardians_max_attacks") or 2)})
