@@ -2460,21 +2460,72 @@ def vip_chests(g, sleep):
     else:
         log("  ! vip_chests: the VIP window did not open - trying again later")
         return "retry"
-    got = []
-    for name, label in (("vip_daily_claim", "daily points chest"), ("vip_free_claim", "FREE EVERY DAY chest")):
-        for _ in range(2):
-            c = _icon(name, 0.80)
-            if not c:
+    got, missed = [], []
+
+    def _find_btn(names, box):
+        """Best match of the button pictures inside box (x0, y0, x1, y1), else the OCR word CLAIM there."""
+        best = None
+        for nm in names:
+            c = _icon(nm, 0.74, 0.25, 2.4)
+            if c and box[0] <= c[0] <= box[2] and box[1] <= c[1] <= box[3]:
+                best = c                                      # first picture in the list wins (the exact button)
                 break
-            g.click_rel(c[0], c[1]); sleep(3)
+        if best:
+            return best[0], best[1]
+        try:
+            img = g.screenshot(); h, w = img.shape[:2]
+            X0, Y0 = int(box[0] * w), int(box[1] * h)
+            for b in _ocr_boxes(img[Y0:int(box[3] * h), X0:int(box[2] * w)], "vip_claim.png", 2.0):
+                if re.fullmatch(r"\W*claim\W*", b[4].strip(), re.I):
+                    return (X0 + (b[0] + b[2]) / 2) / w, (Y0 + (b[1] + b[3]) / 2) / h
+        except Exception:
+            pass
+        return None
+
+    # (the old vip_free_claim picture is centred ~3% above the button - it pressed the button's top edge and missed)
+    # v372 (owner's pictures): the FREE EVERY DAY chest first (green CLAIM, right panel), then the VIP-points chest
+    # (top right, chest with a red dot over a white CLAIM). A chest counts as ready only by its colour - the green
+    # button / the red dot - and after pressing it that colour must be gone, otherwise it is retried later.
+    def _ready(kind, x, y):
+        import numpy as _np
+        img = g.screenshot(); h, w = img.shape[:2]
+        if kind == "free":
+            a = img[max(0, int((y - 0.02) * h)):int((y + 0.02) * h), max(0, int((x - 0.04) * w)):int((x + 0.04) * w)]
+            if a.size == 0:
+                return False
+            b_, g_, r_ = [float(a[:, :, k].mean()) for k in range(3)]
+            return g_ > r_ + 35 and g_ > b_ + 35
+        a = img[max(0, int((y - 0.13) * h)):int((y + 0.01) * h), max(0, int((x - 0.07) * w)):int((x + 0.07) * w)].astype(int)
+        red = (a[:, :, 2] > 170) & (a[:, :, 1] < 80) & (a[:, :, 0] < 80)
+        return int(red.sum()) >= max(6, int(a.shape[0] * a.shape[1] * 0.002))
+
+    for kind, names, box, label in (("free", ("vip_free_claim2", "vip_free_claim"), (0.55, 0.33, 0.90, 0.62), "FREE EVERY DAY chest"),
+                                    ("daily", ("vip_daily_claim", "vip_daily_chest2"), (0.72, 0.08, 0.95, 0.34), "daily points chest")):
+        spot = _find_btn(names, box)
+        if not spot:
+            continue
+        if not _ready(kind, *spot):
+            log(f"    vip_chests: {label} already taken")
+            continue
+        ok = False
+        for tryno in range(2):
+            g.click_rel(*spot); sleep(3)
             g.click_rel(0.5, 0.06); sleep(1.5)                # close the reward card (tap the window title bar)
-            if not _vip_open():                               # the reward card hid the window - one more tap
+            if not _vip_open():
                 g.click_rel(0.5, 0.06); sleep(1.5)
-            got.append(label)
+            if not _ready(kind, *spot):
+                ok = True
+                break
+        (got if ok else missed).append(label)
+        if not ok:
+            log(f"  ! vip_chests: pressed the {label} at {spot[0]:.3f},{spot[1]:.3f} but it is still ready")
+            _save_failure(g, "vip_claim", note=label, point=spot)
     recover_screen(g)
     if got:
         log("  vip_chests: claimed " + ", ".join(got))
-    else:
+    if missed:
+        return "retry"
+    if not got:
         log("  vip_chests: VIP window opened - nothing to claim (both chests already taken today)")
     return True
 
