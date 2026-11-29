@@ -1162,7 +1162,7 @@ def session_watch(every=60):
 
 
 RUN_TASK_OK = ("read_city_hall", "rally_fort", "attack_barbarians", "gather", "tavern", "merchant", "alliance_help", "collect_city",
-               "vip_chests", "train_troops", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade")
+               "vip_chests", "train_troops", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center")
 NO_GAME_ACTIONS = ("conduct_resume", "purge_characters", "install_obs", "update_now")
 
 
