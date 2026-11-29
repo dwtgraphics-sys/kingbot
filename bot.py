@@ -2037,6 +2037,10 @@ def one_round(settings):
             log(f"  ! read_queues failed: {e2!r}")
     except Exception as e:
         log(f"  ! read_resources failed: {e!r}")
+    try:
+        smart.marches_auto(g, sleep)                         # v401: armies list - only when a timer ended / cards changed
+    except Exception as e:
+        log(f"  ! armies read failed: {e!r}")
     tasks = list(settings.get("tasks", []))
     if not any(t.get("routine") == "rally_fort" for t in tasks):
         tasks.insert(0, {"routine": "rally_fort", "times": 1, "enabled": True})   # rally first (v39)
@@ -2282,6 +2286,12 @@ def one_round(settings):
                 log(f"  {name}: next time in {wait_min:.0f} minutes")
             if not ok:
                 break
+            if name in ("gather", "gather_gems", "attack_barbarians", "rally_fort", "join_rally"):
+                try:                                         # v401: an army left or came back - the dashboard list follows
+                    recover_screen(g)
+                    smart.marches_auto(g, sleep)
+                except Exception as e:
+                    log(f"  ! armies read failed: {e!r}")
             _, changed = ctl.poll()
             ctl.screenshot_if_asked()
             if changed and not ctl.data.get("running", True):

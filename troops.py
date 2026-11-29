@@ -11,6 +11,7 @@ list, reads it, scrolls it and closes it again.
 import base64
 import datetime
 import re
+import time as _time
 
 from common import log
 
@@ -51,7 +52,15 @@ def _expand_button(g, img):
         inv = 255 - img[y0:y1, x0:]
         boxes = smart._ocr_boxes(inv, "troops_counter_inv.png", scale=2.5)
         cnt = next((b for b in boxes if len(b[4]) <= 9 and re.search(r"\d\s*/\s*[1-6]", b[4])), None)
-    if cnt is None:
+    if cnt is None:                                           # v401: the counter text is often unreadable (ArchLord:
+        hsv = cv2.cvtColor(img[int(.08 * h):int(.36 * h), int(.90 * w):int(.975 * w)], cv2.COLOR_BGR2HSV)   # every read fell
+        m = cv2.inRange(hsv, (92, 110, 150), (118, 255, 255))     # back to the old card reader) - the blue square itself
+        n, _, stats, cents = cv2.connectedComponentsWithStats(m)
+        for i in range(1, n):
+            x, y, bw, bh, a = stats[i]
+            if 0.012 * w <= bw <= 0.03 * w and 0.7 <= bh / bw <= 1.4 and a > 0.5 * bw * bh:
+                log("    troops: counter text not read - expand button found by its colour")
+                return (int(.90 * w) + cents[i][0]) / w, (int(.08 * h) + cents[i][1]) / h
         log("    troops: march counter (X/5) not found")
         return None
     mm = re.search(r"(\d)\s*/\s*(\d)", cnt[4])
@@ -240,6 +249,9 @@ def read_troops(g, sleep, expected=None):
         a["source"] = "troops"
         a.setdefault("timer_raw", None)
         a.setdefault("timer_seconds", None)
+        if a.get("timer_seconds") is not None:                # v401: when this army's timer ends (the bot reads again then)
+            a["timer_end"] = int(_time.time()) + int(a["timer_seconds"])
+        a.pop("avatar", None)                                 # v401 (owner): the dashboard shows the commander's own picture
         a.setdefault("progress_percent", None)
         a.pop("raw", None)
     log(f"  troops list: {len(out)} march(es): " + "; ".join(

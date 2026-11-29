@@ -6927,6 +6927,49 @@ def _xy_parts(text):
     return out
 
 
+MARCH_AUTO = {"at": 0.0, "n": None}
+
+
+def marches_auto(g, sleep):
+    """v401 (owner): the armies list is read once and its timers are kept; it is read again only when a timer has
+    ended (the army finished gathering / arrived), when the number of army cards on the screen changed, or after
+    30 minutes without any timer. The dashboard counts the saved timers down by itself in between."""
+    import control, time as _t
+    try:
+        lst = control.CITY.get("marches")
+        try:
+            n_now = len(_march_icons(g.screenshot()))
+        except Exception:
+            n_now = None
+        why = ""
+        if not isinstance(lst, list) or not MARCH_AUTO["at"]:
+            why = "first read"
+        elif n_now is not None and MARCH_AUTO["n"] is not None and n_now != MARCH_AUTO["n"]:
+            why = f"army cards {MARCH_AUTO['n']} -> {n_now}"
+        else:
+            ends = [a.get("timer_end") for a in lst if isinstance(a, dict) and a.get("timer_end")]
+            done = [e for e in ends if e + 20 < _t.time()]
+            if done:
+                why = f"{len(done)} timer(s) ended"
+            elif not ends and lst and _t.time() - MARCH_AUTO["at"] > 1800:
+                why = "30 minutes without a timer"
+            elif _t.time() - MARCH_AUTO["at"] > 3 * 3600:
+                why = "3 hours since the last read"
+        if not why or _t.time() - MARCH_AUTO["at"] < 120:
+            return False
+        log(f"  armies: reading the list again ({why})")
+        read_marches(g, sleep)
+        MARCH_AUTO["at"] = _t.time()
+        try:
+            MARCH_AUTO["n"] = len(_march_icons(g.screenshot()))
+        except Exception:
+            MARCH_AUTO["n"] = n_now
+        return True
+    except Exception as e:
+        log(f"  (armies auto read failed: {e!r})")
+        return False
+
+
 def read_marches(g, sleep):
     """Map view: every army card in the right column -> status icon, commander portrait, then click it:
     a resource tile popup gives the tile, coordinates and gathering quantity; an army on the move/standing gives
