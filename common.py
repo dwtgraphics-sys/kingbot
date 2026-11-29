@@ -1020,7 +1020,7 @@ def window_capture(game):
             return frame
         if diff > 30:                                    # v390: another window lay over the game (29 Nov: the bot saw
             try:                                         # that window instead of the game for 10 minutes) - lift the
-                raise_window(game.hwnd); time.sleep(0.6)  # game above it and compare once more
+                raise_window(game.hwnd); UNCOVER["at"] = 0; uncover_game(game); time.sleep(0.6)  # game above it and compare once more
                 ref = cv2.cvtColor(np.array(ImageGrab.grab(bbox=(game.x, game.y, game.x + game.w, game.y + game.h),
                                                            all_screens=True)), cv2.COLOR_RGB2BGR)
                 d2 = float(np.abs(ref.astype(np.int16) - frame.astype(np.int16)).mean())
@@ -1047,6 +1047,43 @@ def raise_window(hwnd):
         pass
 
 
+UNCOVER = {"at": 0.0}
+
+
+def uncover_game(game):
+    """v393: a window of another program lying over the game (29 Nov: the Claude app covered its right half, the
+    bot read that window and clicked nothing right) is minimized. Desktop / taskbar are left alone."""
+    if time.time() - UNCOVER["at"] < 15:
+        return 0
+    UNCOVER["at"] = time.time()
+    from ctypes import wintypes
+    n, seen = 0, set()
+    try:
+        user32.WindowFromPoint.restype = wintypes.HWND
+        user32.GetAncestor.restype = wintypes.HWND
+        for rx in (0.1, 0.3, 0.5, 0.7, 0.9):
+            for ry in (0.15, 0.5, 0.85):
+                pt = wintypes.POINT(int(game.x + rx * game.w), int(game.y + ry * game.h))
+                h = user32.WindowFromPoint(pt)
+                root = user32.GetAncestor(h, 2) if h else None
+                if not root or root == game.hwnd or root in seen:
+                    continue
+                seen.add(root)
+                cls = ctypes.create_unicode_buffer(128); user32.GetClassNameW(root, cls, 128)
+                if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+                    continue
+                ttl = ctypes.create_unicode_buffer(128); user32.GetWindowTextW(root, ttl, 128)
+                user32.ShowWindow(root, 6)                           # SW_MINIMIZE
+                user32.PostMessageW(root, 0x0112, 0xF020, 0)         # WM_SYSCOMMAND / SC_MINIMIZE (if the first was refused)
+                n += 1
+                log(f"  the window '{ttl.value[:40] or cls.value}' was lying over the game - minimized")
+    except Exception as e:
+        log(f"  (uncover game failed: {e!r})")
+    if n:
+        time.sleep(0.8)
+    return n
+
+
 class Game:
     def __init__(self):
         self.hwnd = find_window()
@@ -1069,6 +1106,7 @@ class Game:
         activate(self.hwnd)
         self.refresh()
         raise_window(self.hwnd)                          # v392: always above every other window, so it is seen
+        uncover_game(self)
         if user32.GetForegroundWindow() != self.hwnd:
             log("  ! game window is not in front; clicks may not reach it")
 
