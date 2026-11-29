@@ -1794,8 +1794,10 @@ class Game:
         tpl = tpl0 if abs(sc - 1) < 0.02 else cv2.resize(tpl0, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_LINEAR)
         if tpl.shape[0] < 8 or tpl.shape[1] < 8 or tpl.shape[0] > img.shape[0] or tpl.shape[1] > img.shape[1]:
             return None
-        if thr is not None and VISION["fast"] and name not in _FAST_OFF:
+        bk = (name, round(float(thr), 2)) if thr is not None else None
+        if thr is not None and VISION["fast"] and name not in _FAST_OFF and _fast_worth(bk):
             r = _fast_match(img, tpl, thr)                   # v396: grey search first, colour only where it may be
+            _FAST_BAIL[bk] = 0 if r is not None else _FAST_BAIL.get(bk, 0) + 1
             if r is not None:
                 if r[0] < thr and _shadow_due(name):         # now and then the old full colour search checks it
                     ex = _exact_match(img, tpl)
@@ -2062,6 +2064,25 @@ def _fast_save(force=False):
             save_json(FAST_FILE, {"off": _FAST_OFF, "ok": _FAST_OK})
         except Exception:
             pass
+
+
+_FAST_BAIL = {}               # (picture, threshold) -> grey searches in a row that could not decide
+_FAST_SKIP = {}               # (picture, threshold) -> full colour searches still to do before grey is tried again
+
+
+def _fast_worth(key):
+    """v401: for some pictures at a low threshold (queue_btn at 0.55) the grey search 'sees' the picture all over
+    the screen and the full colour search has to run anyway - the grey search was only extra work. After 3 such
+    searches in a row the next 150 searches of that picture go straight to the full colour search."""
+    left = _FAST_SKIP.get(key, 0)
+    if left > 0:
+        _FAST_SKIP[key] = left - 1
+        return False
+    if _FAST_BAIL.get(key, 0) >= 3:
+        _FAST_BAIL[key] = 0
+        _FAST_SKIP[key] = 150
+        return False
+    return True
 
 
 def _shadow_due(name):
