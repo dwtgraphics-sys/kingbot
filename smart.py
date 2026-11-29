@@ -6985,6 +6985,14 @@ def read_marches(g, sleep):
         lst = None
         log(f"  ! troops list failed: {e!r}")
         recover_screen(g)
+    if lst is None:                                          # v404: W85's city view shows no army cards - the list
+        try:                                                 # button is on the map; try there before the old reader
+            if goto_map(g, sleep, "read_marches"):
+                sleep(1.5)
+                lst = troops.read_troops(g, sleep)
+        except Exception as e:
+            log(f"  ! troops list (map) failed: {e!r}")
+            recover_screen(g)
     if lst is not None:
         n_act, mx = troops.COUNTER
         for a in lst:
