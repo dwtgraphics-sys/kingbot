@@ -1880,7 +1880,14 @@ def rally_fort(g, sleep, level=10, preset=1, minutes=5, archers_only=True,
         RALLY_STATE["stop_until"] = _t.time() + 3600
         press_key("esc"); sleep(1.5)
         return True
-    g.click_rel(0.752, 0.468 + (int(preset) - 1) * 0.0396); sleep(2)   # loadout <preset>
+    try:
+        preset = int(preset)
+    except Exception:
+        preset = 1
+    if preset >= 1:
+        g.click_rel(0.752, 0.468 + (preset - 1) * 0.0396); sleep(2)   # loadout <preset>
+    else:
+        log("    rally_fort: loadout 0 - no saved loadout is used")   # v399 (owner): 0 = there is no saved loadout
     if (primary_commander or "").strip():
         # v189: the user chose the commanders - swap them in instead of checking for Qin Shi Huang
         if not _rally_swap_commanders(g, sleep, primary_commander, secondary_commander):
@@ -1896,10 +1903,20 @@ def rally_fort(g, sleep, level=10, preset=1, minutes=5, archers_only=True,
         _close_panel(g, sleep)
         press_key("space"); sleep(4)
         return True
-    if (troop_type or "").strip() and g.find_image("btn_march", 0.78):
-        _set_troop_type(g, sleep, troop_type, troops)
-    if archers_only and not g.find_image("archer_check_on", 0.85):
-        g.click_rel(0.652, 0.317); sleep(1.5)                # archers only
+    tt = (troop_type or "").strip().lower()                  # v399 (owner): archer / infantry / cavalry from the dashboard
+    if tt in ("archer", "archers"):
+        archers_only, tt = True, ""
+    elif tt in ("infantry", "cavalry"):
+        archers_only = False
+    chk_on = bool(g.find_image("archer_check_on", 0.85))
+    if archers_only != chk_on:
+        g.click_rel(0.652, 0.317); sleep(1.5)                # the 'archers only' tick: on for archers, off otherwise
+        chk_on = bool(g.find_image("archer_check_on", 0.85))
+    log(f"    rally_fort: troops wanted: {'archers only' if archers_only else (tt or 'as in the loadout')}"
+        f" - 'archers only' tick is {'on' if chk_on else 'off'}")
+    if tt and g.find_image("btn_march", 0.78):
+        if not _set_troop_type(g, sleep, tt, troops):
+            log(f"  ! rally_fort: could not set {tt} - the rally goes with the troops shown")
     m = g.find_image("btn_march", 0.78)
     g.click_rel(*(m[0] if m else (0.656, 0.696))); sleep(3)
     if g.find_image("btn_march", 0.78):
