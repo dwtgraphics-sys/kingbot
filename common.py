@@ -800,7 +800,7 @@ except Exception:
     pass
 
 
-def _capture_hung():
+def _capture_hung(why="PrintWindow hung"):
     """v375: PrintWindow did not return. It waits for the game's own window thread, and when the game is busy
     (CPU 99 %, a heavy screen) it can wait for ever - the main thread froze right after 'window capture on' and
     the watchdog restarted the bot every 15 minutes (vps-01-main 28-29 Nov, stuck #f8c06520e3 x28).
@@ -809,10 +809,10 @@ def _capture_hung():
     CAPTURE["off_until"], CAPTURE["mode"] = until, None
     try:
         with open(CAPTURE_OFF_FILE, "w", encoding="utf-8") as f:
-            json.dump({"until": until, "why": "PrintWindow hung", "at": f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}"}, f)
+            json.dump({"until": until, "why": why, "at": f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}"}, f)
     except Exception:
         pass
-    log(f"  ! window capture hung (PrintWindow did not answer in {PW_TIMEOUT:.0f} s) - screen grab for 24 hours")
+    log(f"  ! window capture off for 24 hours ({why}) - screen grab is used")
 
 
 def _printwindow_safe(hwnd, w, h):
@@ -836,7 +836,7 @@ def _printwindow_safe(hwnd, w, h):
     t.start()
     t.join(PW_TIMEOUT)
     if t.is_alive():
-        _capture_hung()
+        _capture_hung(f"PrintWindow did not answer in {PW_TIMEOUT:.0f} s")
         return None
     return box.get("frame")
 
@@ -879,8 +879,14 @@ def window_capture(game):
     screen grab for 30 minutes. Returns None to mean 'use the screen grab'."""
     if time.time() < CAPTURE["off_until"]:
         return None
+    t0 = time.time()
     frame = _printwindow_safe(game.hwnd, game.w, game.h)
     if time.time() < CAPTURE["off_until"]:          # it hung just now
+        return None
+    dt = time.time() - t0                            # v387: slow (not hung) window pictures crawled the bot to a stop:
+    CAPTURE["slow"] = CAPTURE.get("slow", 0) + 1 if dt > 1.2 else 0   # 3 slow ones in a row -> screen grab
+    if CAPTURE["slow"] >= 3:
+        _capture_hung(f"each window picture took {dt:.1f} s")
         return None
     if frame is None or float(frame.mean()) < 8 or float(frame.std()) < 3:
         CAPTURE["fails"] += 1

@@ -689,6 +689,12 @@ def watchdog(limit=600):
                 st = main_stack()
                 if st:
                     log_raw(f"    waiting in: {st}")
+                try:                                         # v387: every stuck start since v360 had window capture on
+                    import common as _c                      # (vps-01: 47 restarts) - switch it off, the screen grab works
+                    if _c.CAPTURE.get("mode") == "window":
+                        _c._capture_hung(f"no progress for {quiet / 60:.1f} minutes while reading the game window")
+                except Exception:
+                    pass
             if quiet > limit:
                 log(f"! Kingbot was stuck for over {limit // 60} minutes"
                     + (f" in task '{tname}'" if tname else "") + ". Restarting ...")
