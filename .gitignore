@@ -35,6 +35,7 @@ heartbeat.txt
 servers_index_cache.json
 live_state.json
 vision_scales.json
+vision_wide.json
 migrate/
 dist/
 brain.json
@@ -42,3 +43,5 @@ brain.json.tmp
 conduct_stop.json
 chars_purged_v1.txt
 game_login_state.json
+boot_guard.json
+log.1.txt

@@ -475,18 +475,15 @@ class Control:
             info.setdefault("stream", st)
         if not self.root:
             return
-        try:
-            with open(LOG_FILE, encoding="utf-8", errors="replace") as f:
-                tail = f.readlines()[-60:]     # MON: 60 lines so an hour of monitoring misses nothing between uploads
-        except Exception:
-            tail = []
+        from common import tail_lines              # v390: read from the end of the file, not all of it
+        tail = tail_lines(LOG_FILE, 60)            # MON: 60 lines so an hour of monitoring misses nothing between uploads
         status = {
             "updated": _now(),
             "version": local_version(),
             "recorded": sorted(set(load_json(ROUTINES_FILE, {}).keys()) | set(_smart_names())),
             "settings_file": "control.json",
             "shot_request_done": self.shot_done,
-            "log": [l.rstrip("\n") for l in tail],
+            "log": tail,
         }
         status.update(info)
         try:                                    # v252: health + command acknowledgements for the dashboard
@@ -497,6 +494,11 @@ class Control:
                 status["dropped_options"] = dict(DROPPED)
             import updater                              # ADM-02: version, backups, rollback hold, last updates
             status["update"] = updater.update_info()
+            try:                                        # v390: a version that could not start / was stepped back
+                import bootguard
+                status["boot"] = bootguard.info()
+            except Exception:
+                pass
             try:                                        # URGENT-02: the Conduct safety stop, if any
                 cs = os.path.join(BASE_DIR, "conduct_stop.json")
                 status["conduct_stop"] = load_json(cs, None) if os.path.isfile(cs) else None
@@ -516,6 +518,13 @@ class Control:
                 pass
             from common import _scale_table             # v254: pictures re-learned for the current window size
             status["vision"] = {k: len([n for n in v if not n.startswith("_")]) for k, v in _scale_table().items()}
+            try:                                        # v390: speed of the bot's eyes + the learned sizes
+                import common as _cm
+                status["perf"] = _cm.perf_snapshot()
+                status["vision_sizes"] = {k: {n: sc for n, sc in v.items() if not n.startswith("_")}
+                                          for k, v in _scale_table().items()}
+            except Exception:
+                pass
         except Exception:
             pass
         _gh_put_bytes(server_config.path("status"), json.dumps(_seal_json(status, PUBLIC_STATUS), ensure_ascii=False, indent=2).encode("utf-8"), "bot: status")

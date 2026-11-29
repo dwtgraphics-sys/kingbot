@@ -20,6 +20,10 @@ schtasks /delete /tn "Kingbot watchdog" /f >nul 2>&1
 schtasks /create /tn "Kingbot watchdog" /tr "wscript.exe //B \"%~dp0watchdog_hidden.vbs\"" /sc minute /mo 2 /rl highest /f
 set RC2=%ERRORLEVEL%
 
+rem v390: Task Scheduler runs tasks 'below normal' (priority 7) by default - the bot then waits behind the game.
+rem Priority 4 = normal.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "foreach ($n in 'Kingbot','Kingbot watchdog') { $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue; if ($t) { $t.Settings.Priority = 4; Set-ScheduledTask -InputObject $t | Out-Null } }" >nul 2>&1
+
 >>"%~dp0launcher.log" echo [%DATE% %TIME%] tasks install: Kingbot rc=%RC1%, watchdog rc=%RC2%
 echo.
 schtasks /query /tn "Kingbot" /fo LIST | findstr /i "TaskName Status"

@@ -258,10 +258,12 @@ def unpin():
         pass
 
 
-def rollback(target=None, log=print):
+def rollback(target=None, log=print, auto=False):
     """ADM-02: go back to backup_v<target> (default: the newest backup older than the running version).
     Restores every backed-up file, removes the files the newer version added, and holds updates at that
-    version until the dashboard releases them (unpin). Returns the version restored, or None."""
+    version until the dashboard releases them (unpin). Returns the version restored, or None.
+    v390 auto=True (boot guard: this version cannot start): only the broken version is skipped - a newer one
+    is installed without anybody releasing anything."""
     import time as _t, shutil
     cur = local_version()
     cands = [v for v in backups() if v < cur]
@@ -295,10 +297,15 @@ def rollback(target=None, log=print):
             pass
     with open(VERSION_FILE, "w", encoding="utf-8") as f:
         json.dump({"version": v}, f)
+    pin = {"max": v, "since": _t.strftime("%Y-%m-%d %H:%M:%S"), "from": cur}
+    if auto:
+        pin.update(auto=True, bad=cur)
     with open(PIN_FILE, "w", encoding="utf-8") as f:
-        json.dump({"max": v, "since": _t.strftime("%Y-%m-%d %H:%M:%S"), "from": cur}, f)
-    _history({"from": cur, "to": v, "source": f"backup_v{v}", "files": n, "kind": "rollback"})
-    log(f"Rolled back v{cur} -> v{v} ({n} files). Updates are held at v{v} until released from the dashboard.")
+        json.dump(pin, f)
+    _history({"from": cur, "to": v, "source": f"backup_v{v}", "files": n,
+              "kind": "auto rollback" if auto else "rollback"})
+    log(f"Rolled back v{cur} -> v{v} ({n} files). " + (f"v{cur} is skipped; a newer version is installed as usual."
+        if auto else f"Updates are held at v{v} until released from the dashboard."))
     return v
 
 
@@ -328,8 +335,18 @@ def check_and_update(log=print):
     try:                                                     # v190: GitHub first
         gver, sha = github_latest(log)
         pin = pinned()
+        if sha and pin and pin.get("auto") and gver > int(pin.get("bad", 0) or 0) and gver > cur:
+            # v390: the boot guard stepped back from a version that could not start - a NEWER one is welcome
+            log(f"v{pin.get('bad')} could not start on this server and was skipped - v{gver} is newer, installing it")
+            unpin()
+            pin = None
         if sha and pin and gver > int(pin.get("max", cur)):
-            log(f"Updates held at v{pin.get('max')} after a rollback (GitHub v{gver}) - release them from the dashboard.")
+            if pin.get("auto"):
+                log(f"v{pin.get('bad')} could not start on this server (boot guard) - staying on v{cur} until a "
+                    "newer version is published.")
+            else:
+                log(f"Updates held at v{pin.get('max')} after a rollback (GitHub v{gver}) - release them from the "
+                    "dashboard.")
             return False
         if sha and gver > cur:
             log(f"Installing update v{gver} from GitHub ...")

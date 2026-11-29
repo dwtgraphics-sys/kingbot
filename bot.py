@@ -7,17 +7,25 @@ otherwise from tasks.json.
 Stop the bot completely: hold F12, or move the mouse into any screen corner.
 """
 import os, re, sys, time, random, datetime
-from common import *
-from updater import check_and_update, local_version
-from control import Control, in_schedule
-import smart
-import claude_channel
-import queue_manager
-import automation
-import alerts
-import kb_guard
-import game_login
-smart.SMART["queue_manager"] = queue_manager.run
+import bootguard                                   # v390: standard library only - see bootguard.py
+try:
+    from common import *
+    from updater import check_and_update, local_version
+    from control import Control, in_schedule
+    import smart
+    import claude_channel
+    import queue_manager
+    import automation
+    import alerts
+    import kb_guard
+    import game_login
+    smart.SMART["queue_manager"] = queue_manager.run
+except Exception as _boot_error:                   # a file of this version cannot be loaded on this server:
+    if __name__ == "__main__":                     # say so, install a newer version or put the previous one back
+        bootguard.failed(_boot_error)
+    raise
+if __name__ == "__main__":
+    bootguard.ok()
 
 
 def conduct_watch(g, sleep, notify_below=100, stop_below=80, **_opts):
@@ -626,6 +634,7 @@ def watchdog(limit=600):
     """
     import threading
     warned = [0.0]
+    slow_seen = [0.0, 0]          # v390: time of the last 'slow, not stuck' line and the match count then
 
     hung_since = [0.0]
 
@@ -695,7 +704,17 @@ def watchdog(limit=600):
                         _c._capture_hung(f"no progress for {quiet / 60:.1f} minutes while reading the game window")
                 except Exception:
                     pass
-            if quiet > limit:
+            if limit < quiet < 3 * limit and time.time() - VISION_BEAT[1] < 90:
+                # v390: the eyes are still working (a picture match finished in the last 90 s) - the server is
+                # slow, not stuck. A restart only throws the work away and begins the same slow look again
+                # (vps-01-main: 66 restarts). Wait up to 3x the limit before giving up.
+                if time.time() - slow_seen[0] > 300:
+                    log_raw(f"  ! slow, not stuck: the bot is still looking at the screen "
+                            f"({VISION_BEAT[0] - slow_seen[1]} picture matches since the last note, "
+                            f"{perf_snapshot().get('match_ms')} ms each) - the server CPU is overloaded; "
+                            f"waiting up to {3 * limit // 60} minutes")
+                    slow_seen[0], slow_seen[1] = time.time(), VISION_BEAT[0]
+            elif quiet > limit:
                 log(f"! Kingbot was stuck for over {limit // 60} minutes"
                     + (f" in task '{tname}'" if tname else "") + ". Restarting ...")
                 try:                                   # BRAIN-01: a stuck task is an incident (with a picture)
@@ -856,7 +875,8 @@ def stream_keeper(force=False):
         exe = sys.executable
         w = os.path.join(os.path.dirname(exe), "pythonw.exe")
         subprocess.Popen([w if os.path.exists(w) else exe, os.path.join(BASE, "stream_bot.py")], cwd=BASE,
-                         creationflags=0x00000008 | 0x08000000)
+                         creationflags=0x00000008 | 0x08000000 | 0x00004000)   # v390: + BELOW_NORMAL (as before:
+        #                                                      it used to inherit that from the scheduled task)
         log("  stream: stream_bot.py started (live stream follows the dashboard)")
     except Exception as e:
         log(f"  ! stream keeper failed: {e!r}")
@@ -1403,7 +1423,7 @@ def _do_action(g, req):
             img = g.screenshot()
             before = len(common._scale_table().get(f"{g.w}x{g.h}", {}))
             for n in names:
-                common._WIDE_TRIED.pop((f"{g.w}x{g.h}", n), None)
+                common.wide_reset(f"{g.w}x{g.h}", n)
                 g.find_image(n, 0.82, img=img)
             after = len(common._scale_table().get(f"{g.w}x{g.h}", {}))
             log(f"  vision_scan: {len(names)} pictures checked, {max(0, after - before)} learned on this screen")
@@ -2377,6 +2397,13 @@ def main():
     start_ver = local_version()
     START_VER[0] = start_ver
     log("Kingbot started. Hold F12 or move the mouse to a screen corner to stop.")
+    try:                                                       # v390: not a background job any more
+        import server_config as _sc
+        _pw = str(_sc.get("PRIORITY", "above_normal") or "above_normal").lower()
+        if _pw != "off":
+            log("  speed: " + boost_priority(_pw))
+    except Exception as e:
+        log(f"  ! speed: priority not set: {e!r}")
     if is_admin():
         log("Running as administrator: clicks can reach the game.")
     else:

@@ -3,6 +3,8 @@
 #  2. The bot runs but is frozen        -> heartbeat.txt older than 5 minutes: kill it and start it again.
 # The bot is found through kingbot.pid, not by "any pythonw.exe": stream_bot.py also runs with pythonw.
 $ErrorActionPreference = 'SilentlyContinue'
+# v390: Task Scheduler starts this script 'below normal' and everything it starts inherits that - back to normal
+try { (Get-Process -Id $PID).PriorityClass = 'Normal' } catch {}
 $base = Split-Path -Parent $MyInvocation.MyCommand.Path
 $logf = Join-Path $base 'launcher.log'
 function Say($m) { Add-Content -Path $logf -Value ("[{0}] watchdog: {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $m) }

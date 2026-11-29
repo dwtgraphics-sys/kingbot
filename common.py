@@ -62,8 +62,45 @@ LOG_HOOKS = []   # functions called with each log message (e.g. Telegram notific
 LAST_ACTIVITY = [time.time()]   # updated on every log line and wait; read by the watchdog
 
 
-def log_raw(msg):
-    """v170: write a line without touching the progress clock (used by the watchdog itself)."""
+LOG_MAX_BYTES = 12 * 1024 * 1024    # v390: log.txt grew for ever; at 12 MB it becomes log.1.txt (one old file is kept)
+_LOG_N = [0]
+
+
+def _log_rotate():
+    """Every 400 lines: when log.txt is over the limit, rename it to log.1.txt. Any failure (another process
+    is writing a line right now) is ignored - the next check tries again."""
+    _LOG_N[0] += 1
+    if _LOG_N[0] % 400 != 1:
+        return
+    try:
+        if os.path.getsize(LOG_FILE) > LOG_MAX_BYTES:
+            os.replace(LOG_FILE, os.path.join(BASE, "log.1.txt"))
+    except Exception:
+        pass
+
+
+def tail_lines(path, n=60, block=65536):
+    """v390: the last n lines of a text file, read from its END. The status upload read the whole of log.txt
+    (many MB after a few weeks) every time it wanted 60 lines."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            pos = f.tell()
+            data = b""
+            while pos > 0 and data.count(b"\n") <= n:
+                step = min(block, pos)
+                pos -= step
+                f.seek(pos)
+                data = f.read(step) + data
+        lines = data.split(b"\n")
+        if lines and not lines[-1]:
+            lines.pop()                                      # the file ends with a line break
+        return [l.decode("utf-8", errors="replace").rstrip("\r") for l in lines[-n:]]
+    except Exception:
+        return []
+
+
+def _log_line(msg):
     line = f"[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"
     print(line, flush=True)
     for hook in LOG_HOOKS:
@@ -72,26 +109,103 @@ def log_raw(msg):
         except Exception:
             pass
     try:
+        _log_rotate()
         with open(LOG_FILE, "a", encoding="utf-8") as f:
             f.write(line + "\n")
     except Exception:
         pass
+
+
+def log_raw(msg):
+    """v170: write a line without touching the progress clock (used by the watchdog itself)."""
+    _log_line(msg)
 
 
 def log(msg):
     LAST_ACTIVITY[0] = time.time()
-    line = f"[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"
-    print(line, flush=True)
-    for hook in LOG_HOOKS:
-        try:
-            hook(msg)
-        except Exception:
-            pass
+    _log_line(msg)
+
+
+# ---------------- v390: speed ----------------
+PERF = {"since": time.time(), "find": 0, "find_s": 0.0, "match": 0, "match_s": 0.0, "shot": 0, "shot_s": 0.0,
+        "worst_ms": 0, "worst": ""}
+VISION_BEAT = [0, 0.0]      # picture matches finished, time of the last one: the watchdog tells 'slow' from 'stuck'
+PRIORITY_INFO = {}
+
+
+def perf_snapshot(reset=False):
+    """v390: how fast the bot's eyes work on this server (shown in status.json -> perf): picture searches,
+    their average time, the time of one match and of one screenshot, plus the process priority found at start."""
+    p = PERF
+    out = {"minutes": round((time.time() - p["since"]) / 60, 1), "searches": p["find"],
+           "search_ms": round(1000 * p["find_s"] / p["find"]) if p["find"] else 0,
+           "matches": p["match"], "match_ms": round(1000 * p["match_s"] / p["match"], 1) if p["match"] else 0,
+           "shots": p["shot"], "shot_ms": round(1000 * p["shot_s"] / p["shot"]) if p["shot"] else 0,
+           "worst_ms": p["worst_ms"], "worst": p["worst"]}
+    if PRIORITY_INFO:
+        out["priority"] = dict(PRIORITY_INFO)
     try:
-        with open(LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        wide_flush()
     except Exception:
         pass
+    if reset:
+        p.update(since=time.time(), find=0, find_s=0.0, match=0, match_s=0.0, shot=0, shot_s=0.0, worst_ms=0, worst="")
+    return out
+
+
+def boost_priority(want="above_normal"):
+    """v390: Windows starts everything launched by Task Scheduler (the 'Kingbot' task and its watchdog) as a
+    background job: CPU priority 'below normal', disk priority 'low', memory priority 'low' - and the bot
+    inherits all three. The game (normal priority, drawing with the CPU) then takes every core and the bot only
+    gets a moment every few seconds: on vps-01-main ONE picture search took minutes, the first look at the
+    screen never finished within 10 minutes and the bot was restarted 66 times as 'stuck' (#f8c06520e3).
+    The bot's own work is short bursts, so it raises itself to 'above normal' with normal disk / memory
+    priority. Only this process is touched - never the game. local_config.json {"PRIORITY": "normal" | "off"}
+    changes it. Returns a short text for the log."""
+    names = {0x40: "idle", 0x4000: "below normal", 0x20: "normal", 0x8000: "above normal", 0x80: "high",
+             0x100: "realtime"}
+    target = {"normal": 0x20, "above_normal": 0x8000, "high": 0x80}.get(str(want or "").lower())
+    try:
+        k = ctypes.WinDLL("kernel32", use_last_error=True)       # private copy: argtypes set here stay here
+        k.GetCurrentProcess.restype = wintypes.HANDLE
+        k.GetPriorityClass.argtypes = [wintypes.HANDLE]
+        k.GetPriorityClass.restype = wintypes.DWORD
+        k.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k.SetPriorityClass.restype = wintypes.BOOL
+        h = k.GetCurrentProcess()
+        before = int(k.GetPriorityClass(h))
+        PRIORITY_INFO["cpu_was"] = names.get(before, hex(before))
+        if target and before != target and before != 0x100:
+            k.SetPriorityClass(h, target)
+        PRIORITY_INFO["cpu"] = names.get(int(k.GetPriorityClass(h)), "?")
+    except Exception as e:
+        PRIORITY_INFO["error"] = repr(e)[:80]
+        return f"process priority not changed ({e!r})"
+    if target:
+        try:                                                     # disk (33 = ProcessIoPriority) and memory
+            nt = ctypes.WinDLL("ntdll")                          # (39 = ProcessPagePriority) priority
+            nt.NtQueryInformationProcess.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG,
+                                                     ctypes.c_void_p]
+            nt.NtSetInformationProcess.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG]
+            for label, cls, normal in (("disk", 33, 2), ("memory", 39, 5)):
+                v = wintypes.ULONG(0)
+                if nt.NtQueryInformationProcess(h, cls, ctypes.byref(v), 4, None) == 0:
+                    PRIORITY_INFO[label + "_was"] = int(v.value)
+                    if v.value < normal:
+                        nv = wintypes.ULONG(normal)
+                        nt.NtSetInformationProcess(h, cls, ctypes.byref(nv), 4)
+                        v2 = wintypes.ULONG(0)
+                        if nt.NtQueryInformationProcess(h, cls, ctypes.byref(v2), 4, None) == 0:
+                            PRIORITY_INFO[label] = int(v2.value)
+                    else:
+                        PRIORITY_INFO[label] = int(v.value)
+        except Exception as e:
+            PRIORITY_INFO["io_error"] = repr(e)[:80]
+    i = PRIORITY_INFO
+    return (f"process priority {i.get('cpu_was')} -> {i.get('cpu')}"
+            + (f", disk priority {i.get('disk_was')} -> {i.get('disk')}" if "disk_was" in i else "")
+            + (f", memory priority {i.get('memory_was')} -> {i.get('memory')}" if "memory_was" in i else "")
+            + (" (normal: disk 2, memory 5)" if "disk_was" in i else ""))
 
 
 class _MI(ctypes.Structure):
@@ -1078,6 +1192,14 @@ class Game:
         time.sleep(0.05)
 
     def screenshot(self):
+        t0 = time.time()
+        try:
+            return self._screenshot()
+        finally:
+            PERF["shot"] += 1
+            PERF["shot_s"] += time.time() - t0
+
+    def _screenshot(self):
         # NOTE: UnityCrashHandler64.exe runs from game start (it is dormant, not a sign of a
         # crash), so it cannot be used as a frozen-client test. A black frame is the reliable one.
         frame = window_capture(self)                  # v360: the game window itself, even under other windows
@@ -1112,26 +1234,47 @@ class Game:
         meta = load_json(os.path.join(TEMPL_DIR, "meta.json"), {})
         meta[name] = {"width": self.w}
         save_json(os.path.join(TEMPL_DIR, "meta.json"), meta)
+        forget_templates(name)
 
     def _match_at(self, img, tpl0, sc):
         tpl = tpl0 if abs(sc - 1) < 0.02 else cv2.resize(tpl0, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_LINEAR)
         if tpl.shape[0] < 8 or tpl.shape[1] < 8 or tpl.shape[0] > img.shape[0] or tpl.shape[1] > img.shape[1]:
             return None
+        t0 = time.time()
         res = cv2.matchTemplate(img, tpl, cv2.TM_CCOEFF_NORMED)
+        t1 = time.time()
+        PERF["match"] += 1
+        PERF["match_s"] += t1 - t0
+        VISION_BEAT[0] += 1
+        VISION_BEAT[1] = t1
         return (float(res.max()), res, tpl.shape[:2])
 
     def find_image(self, name, threshold=0.80, find_all=False, img=None):
         """Return list of (rx, ry) centres where the template matches.
         Looks in templates/ (your recordings) then builtin_templates/ (smart activities).
         Tries a few sizes around the expected scale, so small window-size changes still match."""
-        folder = TEMPL_DIR if os.path.exists(os.path.join(TEMPL_DIR, name + ".png")) else BUILTIN_DIR
-        path = os.path.join(folder, name + ".png")
-        if not os.path.exists(path):
+        t_find = time.time()
+        try:
+            return self._find_image(name, threshold, find_all, img)
+        finally:
+            dt = time.time() - t_find
+            PERF["find"] += 1
+            PERF["find_s"] += dt
+            if dt * 1000 > PERF["worst_ms"]:
+                PERF["worst_ms"], PERF["worst"] = int(dt * 1000), name
+
+    def _find_image(self, name, threshold=0.80, find_all=False, img=None):
+        tc = _template(name)                                 # v390: picture + its window width kept in memory
+        if tc is None:
             log(f"  ! template missing: {name}")
             return []
-        tpl0 = cv2.imread(path)
-        meta = load_json(os.path.join(folder, "meta.json"), {})
-        base = self.w / meta.get(name, {}).get("width", self.w)
+        tpl0, tsize = tc[4], tc[3]
+        if tpl0 is None:
+            if name not in _TPL_BAD:
+                _TPL_BAD.add(name)
+                log(f"  ! template '{name}' cannot be read as a picture ({tc[0]})")
+            return []
+        base = self.w / _template_meta(tc[1]).get(name, {}).get("width", self.w)
         img = self.screenshot() if img is None else img
         # v254: scales learned for this window size (pictures recorded on the old 4:3 window are ~0.75 smaller now)
         key = f"{self.w}x{self.h}"
@@ -1154,9 +1297,7 @@ class Game:
                 best = r + (sc,)
             if r and r[0] >= 0.9:
                 break
-        if (best is None or best[0] < threshold) and name not in learned \
-                and time.time() - _WIDE_TRIED.get((key, name), 0) > 600:
-            _WIDE_TRIED[(key, name)] = time.time()           # wide search at most every 10 min per picture
+        if (best is None or best[0] < threshold) and name not in learned and _wide_due(key, name, tsize):
             for i in range(16):
                 sc = base * (0.55 + 0.05 * i)
                 if round(sc, 3) in seen:
@@ -1183,9 +1324,115 @@ class Game:
         return [((x + tw / 2) / self.w, (y + th / 2) / self.h) for x, y in hits]
 
 
-_WIDE_TRIED = {}
 _SCALES = {"data": None, "t": 0.0}
 SCALE_FILE = os.path.join(BASE, "vision_scales.json")
+
+# v390: pictures and their meta.json were read from the disk on EVERY search (two file checks, a PNG decode and a
+# JSON parse each time). They are kept in memory now and looked at again only when the file changes.
+_TPL = {}            # name -> [path, folder, mtime, size, picture, checked at]
+_TPL_META = {}       # folder -> [mtime, data, checked at]
+_TPL_BAD = set()
+TPL_RECHECK = 2.0    # seconds between two looks at the file's date
+
+
+def _template(name):
+    now = time.time()
+    c = _TPL.get(name)
+    if c and now - c[5] < TPL_RECHECK:
+        return c
+    path, folder = os.path.join(TEMPL_DIR, name + ".png"), TEMPL_DIR
+    try:
+        st = os.stat(path)
+    except OSError:
+        path, folder = os.path.join(BUILTIN_DIR, name + ".png"), BUILTIN_DIR
+        try:
+            st = os.stat(path)
+        except OSError:
+            _TPL.pop(name, None)
+            return None
+    if c and c[0] == path and c[2] == st.st_mtime and c[3] == st.st_size:
+        c[5] = now
+        return c
+    c = [path, folder, st.st_mtime, st.st_size, cv2.imread(path), now]
+    _TPL[name] = c
+    _TPL_BAD.discard(name)
+    m = _TPL_META.get(folder)
+    if m:
+        m[2] = 0.0                                           # a picture changed: look at its meta.json again too
+    return c
+
+
+def _template_meta(folder):
+    now = time.time()
+    m = _TPL_META.get(folder)
+    if m and now - m[2] < TPL_RECHECK:
+        return m[1]
+    path = os.path.join(folder, "meta.json")
+    try:
+        mt = os.stat(path).st_mtime
+    except OSError:
+        mt = 0.0
+    if m and m[0] == mt:
+        m[2] = now
+        return m[1]
+    data = load_json(path, {}) if mt else {}
+    _TPL_META[folder] = [mt, data if isinstance(data, dict) else {}, now]
+    return _TPL_META[folder][1]
+
+
+def forget_templates(name=None):
+    """Drop the pictures kept in memory (one name or all) - called after a picture is recorded or re-learned."""
+    if name is None:
+        _TPL.clear()
+    else:
+        _TPL.pop(name, None)
+    _TPL_META.clear()
+
+
+# v390: the 'any size' search (16 extra sizes) ran for every picture that was not on the screen, again every
+# 10 minutes and again after every restart (the list was only in memory): on a busy server the first look at the
+# screen after a start took longer than the 10-minute watchdog, the bot restarted and began again. The list is kept
+# on the disk now and a picture gets its wide search every 2 hours (at once when its file is new or changed -
+# 'changed' is the file SIZE: an update rewrites every picture, so the file date says nothing).
+WIDE_EVERY = 7200
+WIDE_FILE = os.path.join(BASE, "vision_wide.json")
+_WIDE = {"data": None, "saved": 0.0, "dirty": False}
+
+
+def _wide_data():
+    if _WIDE["data"] is None:
+        d = load_json(WIDE_FILE, {})
+        _WIDE["data"] = d if isinstance(d, dict) else {}
+    return _WIDE["data"]
+
+
+def wide_reset(key, name):
+    """Allow the wide search for this picture at once (dashboard 'vision_scan')."""
+    _wide_data().pop(f"{key}|{name}", None)
+
+
+def wide_flush(force=False):
+    """Write the list when something is waiting (called with every status write)."""
+    w = _WIDE
+    if w["data"] is not None and w["dirty"] and (force or time.time() - w["saved"] > 5):
+        w["saved"], w["dirty"] = time.time(), False
+        try:
+            save_json(WIDE_FILE, w["data"])
+        except Exception:
+            pass
+
+
+def _wide_due(key, name, size=0):
+    data = _wide_data()
+    now = time.time()
+    k = f"{key}|{name}"
+    e = data.get(k)
+    if isinstance(e, list) and len(e) == 2 and e[1] == size and 0 <= now - e[0] < WIDE_EVERY:
+        return False
+    data[k] = [int(now), size]                               # int(): never a moment in the future
+    _WIDE["dirty"] = True
+    wide_flush()                                             # a few writes during the first look, then rarely
+    return True
 
 
 def _scale_table():
