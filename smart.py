@@ -978,8 +978,10 @@ def _blue_in(img, x0, x1, y0, y1, min_area=250):
     hsv = cv2.cvtColor(img[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)], cv2.COLOR_BGR2HSV)
     m = cv2.inRange(hsv, (95, 120, 170), (110, 255, 255))
     n, _, st, cen = cv2.connectedComponentsWithStats(m)
-    best = max(range(1, n), key=lambda k: st[k][4], default=None)
-    if best is None or st[best][4] < min_area:
+    ok = [k for k in range(1, n) if st[k][4] >= min_area and st[k][2] >= 2.2 * st[k][3]
+          and st[k][4] >= 0.6 * st[k][2] * st[k][3]]       # a button: wide, solid rectangle (not a glow)
+    best = max(ok, key=lambda k: st[k][4], default=None)
+    if best is None:
         return None
     return x0 + cen[best][0] / w, y0 + cen[best][1] / h
 
