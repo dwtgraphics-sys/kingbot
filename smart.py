@@ -984,6 +984,10 @@ def alliance_center(g, sleep, gifts=True, territory=True, tech_look=True):
             _ally_open(g, sleep)
     if territory:
         g.click_rel(*_ally_btn(g, "ally_btn_territory", (0.596, 0.530))); sleep(3)
+        try:
+            cv2.imwrite(os.path.join(BASE, "claude_out", "ally_territory_page.png"), g.screenshot())
+        except Exception:
+            pass
         c = find_icon(g, "ally_claim", 0.6, 1.8, 13, 0.75) or None
         c = (c[0], c[1]) if c else ((g.find_image("btn_territory_claim", 0.8) or [None])[0])
         if c:
@@ -1000,6 +1004,14 @@ def alliance_center(g, sleep, gifts=True, territory=True, tech_look=True):
                 cv2.imwrite(os.path.join(BASE, "claude_out", "ally_tech_page.png"), g.screenshot())
             except Exception:
                 pass
+            rec = find_icon(g, "ally_tech_recommended", 0.6, 1.6, 11, 0.70)
+            if rec:                                          # v378: the skill the officers recommend
+                log(f"    alliance: recommended skill at {rec[0]:.3f},{rec[1]:.3f} - opening it (picture kept, nothing donated yet)")
+                g.click_rel(rec[0] - 0.02, rec[1] + 0.06); sleep(3)
+                try:
+                    cv2.imwrite(os.path.join(BASE, "claude_out", "ally_tech_donate.png"), g.screenshot())
+                except Exception:
+                    pass
             recover_screen(g)
     recover_screen(g)
     return True
