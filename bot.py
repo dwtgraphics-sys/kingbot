@@ -1167,6 +1167,11 @@ def session_watch(every=60):
     return kb_guard.session_guard(log, after_ok=_after_console)
 
 
+BADGE_OF = {"alliance_gifts": "alliance", "alliance_center": "alliance", "mails": "mail", "read_mail": "mail",
+            "events": "events", "event_claims": "events", "vip_chests": "vip"}     # commanders / settings dots: ignored
+BADGE_RUN = {}
+
+
 RUN_TASK_OK = ("read_city_hall", "rally_fort", "attack_barbarians", "gather", "tavern", "merchant", "alliance_help", "collect_city",
                "vip_chests", "train_troops", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center")
 NO_GAME_ACTIONS = ("conduct_resume", "purge_characters", "install_obs", "update_now")
@@ -2018,13 +2023,23 @@ def one_round(settings):
         every = task_every(t)
         state = load_json(TASK_STATE_FILE, {})
         today = datetime.datetime.utcnow().strftime("%Y-%m-%d")
-        if name in DAILY_ONCE and state.get(daily_key(name)) == today:
+        dot = False                                          # v389 owner rule: a red dot on the game button means
+        if name in BADGE_OF and time.time() - BADGE_RUN.get(name, 0) > 45 * 60:   # a reward waits there - go now
+            try:
+                if smart._in_city(g) and BADGE_OF[name] in smart.hud_badges(g.screenshot()):
+                    dot = True
+            except Exception:
+                pass
+        if name in DAILY_ONCE and state.get(daily_key(name)) == today and not dot:
             log(f"  - {name}: already done today (game day {today})")
             continue
-        if every and time.time() < state.get(name, 0):
+        if every and time.time() < state.get(name, 0) and not dot:
             nxt = datetime.datetime.fromtimestamp(state[name])
             log(f"  - {name}: not due yet (next at {nxt:%H:%M})")
             continue
+        if dot and ((name in DAILY_ONCE and state.get(daily_key(name)) == today) or (every and time.time() < state.get(name, 0))):
+            log(f"  {name}: red dot on the {BADGE_OF[name]} button - a reward is waiting, running it now")
+            BADGE_RUN[name] = time.time()
         need_b = smart.ROUTINE_NEEDS.get(name)              # v337: building not built at this City Hall level
         if need_b and not smart.has_building(need_b):
             log(f"  - {name}: skipped - no {need_b} at City Hall level {smart.city_hall_level()}")

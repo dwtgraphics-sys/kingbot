@@ -384,7 +384,58 @@ def ocr_panel(img):
         lines = _merge_bar_lines(lines, bl)
     except Exception as e:
         log(f"    (queue bars read failed: {e!r})")
+    try:                                         # v389: the green "Completed" bar was not read either (29 Nov:
+        gl = [(y, x, "Completed") for y, x in _find_done_bars(crop)]      # Crossbowman + Ballista sat finished for hours)
+        lines = _merge_bar_lines(lines, gl)
+    except Exception as e:
+        log(f"    (queue done-bars read failed: {e!r})")
     return lines
+
+
+def _find_done_bars(crop):
+    """The green bar of a finished row ("Completed", white on green). [(y, x0)] in pixels of the crop."""
+    import numpy as np
+    b, g, r = [crop[..., i].astype(int) for i in range(3)]
+    gr = (g > 140) & (g - r > 45) & (g - b > 60)
+    ys = np.where(gr.mean(axis=1) > 0.2)[0]
+    groups = []
+    for y in ys:
+        if groups and y - groups[-1][1] <= 2:
+            groups[-1][1] = y
+        else:
+            groups.append([int(y), int(y)])
+    out = []
+    for y0, y1 in groups:
+        if y1 - y0 < 2:
+            continue
+        cols = np.where(gr[y0:y1 + 1].mean(axis=0) > 0.25)[0]
+        if len(cols) >= 10:
+            out.append(((y0 + y1) / 2.0, int(cols.min())))
+    return out
+
+
+def collect_trained(g, sleep):
+    """v389 (owner): finished troops wait in a white bubble with the unit picture over the Barracks / Archery
+    Range / Stable / Siege Workshop - one tap on the bubble takes them. Returns how many bubbles were tapped."""
+    import smart
+    n = 0
+    for _ in range(4):
+        img = g.screenshot()
+        if not smart._in_city(g):
+            break
+        spots = smart.troop_bubbles(img)
+        if not spots:
+            break
+        x, y = spots[0]
+        g.click_rel(x, y); sleep(2.0)
+        n += 1
+    if n:
+        log(f"  queue_manager: {n} finished troop bubble(s) tapped - troops collected")
+        try:
+            reset_timers()
+        except Exception:
+            pass
+    return n
 
 
 def _find_bars(crop):
@@ -720,9 +771,17 @@ def run(g, sleep, train=True, heal=True, build=True, research=True, donate=True,
     """The single Queue Overview task. Reads the panel, then does only what is needed."""
     import smart
     qm = LAST["qm"]
-    if not qm or time.time() - qm.get("at", 0) > 120:      # the round start just read it - no second scan
+    got = 0
+    if train:
+        try:
+            if panel_visible(g.screenshot()):
+                close_panel(g, sleep)                       # bubbles under the open panel would be hidden
+            got = collect_trained(g, sleep)
+        except Exception as e:
+            log(f"    (collect trained troops failed: {e!r})")
+    if got or not qm or time.time() - qm.get("at", 0) > 120:      # the round start just read it - no second scan
         secs_on = tuple(k for k, on in (("train", train), ("research", research), ("build", build), ("heal", heal)) if on)
-        qm = scan(g, sleep, sections=secs_on)               # (v352: returns the saved timers while all are busy)
+        qm = scan(g, sleep, force=bool(got), sections=secs_on)   # (v352: returns the saved timers while all are busy)
     if qm is None:
         return "retry"
     if qm.get("cached"):                                     # v352: every queue busy - nothing to start now

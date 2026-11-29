@@ -450,6 +450,9 @@ SMART["gather"] = gather
 # ---------------- gather gems: scan the map around the city for gem deposits ----------------
 GEM_PANS = [(0.8, 0.5, 0.2, 0.5), (0.5, 0.8, 0.5, 0.2), (0.2, 0.5, 0.8, 0.5), (0.2, 0.5, 0.8, 0.5),
             (0.5, 0.2, 0.5, 0.8), (0.5, 0.2, 0.5, 0.8), (0.8, 0.5, 0.2, 0.5), (0.8, 0.5, 0.2, 0.5)]   # ring around the city
+_E, _S, _W, _N = (0.8, 0.5, 0.2, 0.5), (0.5, 0.8, 0.5, 0.2), (0.2, 0.5, 0.8, 0.5), (0.5, 0.2, 0.5, 0.8)
+GEM_PANS += [_E] + [_S] * 3 + [_W] * 4 + [_N] * 4 + [_E] * 4      # v389: second ring (29 Nov: 8 screens around the
+#                                                                    city had no free deposit all day -> 50 gems of 1,200)
 
 
 def _white_mask(img):
@@ -656,11 +659,11 @@ def gather_gems(g, sleep, max_armies=4, day_limit=1200, max_level=0, search_radi
     sent, pans, tried = 0, 0, []
     steps = 0
     t_start = time.time()
-    while sent < int(max_armies) and pans <= pan_max and steps < 20:
+    while sent < int(max_armies) and pans <= pan_max and steps < 45:
         steps += 1
         if _march_cap_reached(g, "gather_gems"):
             break
-        if time.time() - t_start > _search_deadline() * (sent + 2) * 2:      # TASK-06: never hang on the map
+        if time.time() - t_start > max(150, _search_deadline() * (sent + 2) * 2):      # TASK-06: never hang on the map
             log(f"  ! gather_gems: the gem search is taking too long - stopped, back to the city")
             break
         if _queue_full(g):
@@ -721,6 +724,8 @@ def gather_gems(g, sleep, max_armies=4, day_limit=1200, max_level=0, search_radi
         tried = []
     if _on_map(g):
         press_key("space"); sleep(4)
+    if not sent:
+        log(f"  gather_gems: no free gem deposit seen on {pans + 1} map screens around the city")
     log(f"  gather_gems: {sent} armies sent to gems")
     return True
 
@@ -995,13 +1000,25 @@ def alliance_center(g, sleep, gifts=True, territory=True, tech=True):
     from common import BASE
     if not _ally_open(g, sleep):
         return "retry"
+    img0 = g.screenshot()
+    p_gift = _ally_btn(g, "ally_btn_gifts", (0.724, 0.530))
+    if gifts and not has_badge(img0, *p_gift):               # v389 owner rule: red dot on the button = gifts wait
+        log("  - alliance_center: no red dot on Gifts - nothing to claim")
+        gifts = False
+        _ally_close(g, sleep)
     if gifts:
-        g.click_rel(*_ally_btn(g, "ally_btn_gifts", (0.724, 0.530))); sleep(3)
+        g.click_rel(*p_gift); sleep(3)
         for name, tab in (("Normal", (0.515, 0.350)), ("Rare", (0.655, 0.350))):
             g.click_rel(*tab); sleep(1.5)
             g.click_rel(0.755, 0.357); sleep(3)             # CLAIM ALL (top right of the list)
+            more = 0
+            for _ in range(20):                              # "GIFTS RECEIVED ... OPEN 10 MORE" until none are left
+                b = _blue_in(g.screenshot(), 0.40, 0.60, 0.72, 0.84, 400)
+                if not b:
+                    break
+                g.click_rel(*b); sleep(2.5); more += 1
             _confirm_popup(g, sleep)
-            log(f"    alliance gifts: {name} - CLAIM ALL pressed")
+            log(f"    alliance gifts: {name} - CLAIM ALL pressed" + (f", OPEN 10 MORE x{more}" if more else ""))
         img = g.screenshot()
         chest = _blue_in(img, 0.26, 0.42, 0.62, 0.82)       # the big chest's button shows once it can be opened
         if chest:
@@ -1023,7 +1040,12 @@ def alliance_center(g, sleep, gifts=True, territory=True, tech=True):
         recover_screen(g)
     if territory:
         if _ally_open(g, sleep):
-            g.click_rel(*_ally_btn(g, "ally_btn_territory", (0.596, 0.530))); sleep(3)
+            p_ter = _ally_btn(g, "ally_btn_territory", (0.596, 0.530))
+            if not has_badge(g.screenshot(), *p_ter):
+                log("  - alliance_center: no red dot on Territory - nothing to claim")
+                _ally_close(g, sleep)
+                return True
+            g.click_rel(*p_ter); sleep(3)
             img = g.screenshot()
             try:
                 cv2.imwrite(os.path.join(BASE, "claude_out", "ally_territory_page.png"), img)
@@ -3221,6 +3243,73 @@ def _recall_extra_armies(g, sleep, keep):
             log("    ! the Return button did not come up for that army - left as it is")
     log(f"  attack_barbarians: {sent} extra army(ies) sent home")
     return sent
+
+
+def red_badges(img, box=(0, 1, 0, 1), min_d=0.008, max_d=0.03):
+    """v389 (owner rule): a small red circle on a game button = a reward / something to do there (mail count,
+    alliance gifts, VIP chest, events). [(x, y, diameter)] relative, inside box (x0, x1, y0, y1)."""
+    import cv2, numpy as np
+    H, W = img.shape[:2]
+    x0, x1, y0, y1 = int(box[0] * W), int(box[1] * W), int(box[2] * H), int(box[3] * H)
+    hsv = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (0, 150, 150), (7, 255, 255)) | cv2.inRange(hsv, (172, 150, 150), (180, 255, 255))
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    out = []
+    for c in cs:
+        x, y, w, h = cv2.boundingRect(c)
+        if not (min_d * W <= w <= max_d * W and 0.7 <= h / max(w, 1) <= 1.4):
+            continue
+        (cx, cy), r = cv2.minEnclosingCircle(c)
+        if cv2.contourArea(c) < 0.55 * np.pi * r * r:
+            continue
+        out.append(((x0 + cx) / W, (y0 + cy) / H, w / W))
+    return out
+
+
+def has_badge(img, bx, by, reach=0.045):
+    """A red badge sits on the top-right of the button at (bx, by)."""
+    return any(bx - 0.01 <= x <= bx + reach and by - reach * 1.8 <= y <= by + 0.01
+               for x, y, _ in red_badges(img, (max(0, bx - 0.03), min(1, bx + 0.06), max(0, by - 0.1), min(1, by + 0.04))))
+
+
+# v389: city HUD buttons (hotkey row bottom right; events scroll top right) - owner's red-dot list.
+# Commanders (P) and settings dots are skipped on purpose (owner: ignore those).
+HUD_BADGE_BTNS = {"alliance": (0.802, 0.94), "mail": (0.900, 0.94), "events": (0.935, 0.09), "vip": (0.075, 0.06)}
+
+
+def hud_badges(img):
+    """Which city buttons carry a red badge now -> set of names (alliance / mail / events / vip)."""
+    found = set()
+    for name, (bx, by) in HUD_BADGE_BTNS.items():
+        try:
+            if has_badge(img, bx, by):
+                found.add(name)
+        except Exception:
+            pass
+    return found
+
+
+def troop_bubbles(img):
+    """v389: finished troops wait in a white speech bubble with the unit portrait over the training building
+    (Crossbowman / Ballista 'Completed' on the Queue Overview). [(x, y)] relative, best first."""
+    import cv2
+    H, W = img.shape[:2]
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    white = cv2.inRange(hsv, (0, 0, 195), (180, 50, 255))
+    frame = cv2.inRange(hsv, (122, 70, 70), (170, 255, 255)) | cv2.inRange(hsv, (100, 120, 90), (121, 255, 255))
+    cs, _ = cv2.findContours(white, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    out = []
+    for c in cs:
+        x, y, w, h = cv2.boundingRect(c)
+        if not (0.028 * W <= w <= 0.07 * W and 0.7 <= h / w <= 1.5):
+            continue
+        if (x / W < 0.19 and y / H < 0.9) or y / H > 0.97 or (x / W > 0.66 and y / H > 0.84):
+            continue                                   # Queue Overview panel / HUD buttons
+        p = frame[y:y + h, x:x + w].mean() / 255
+        if p >= 0.05:
+            out.append((p, (x + w / 2) / W, (y + h * 0.42) / H))
+    return [(x, y) for _, x, y in sorted(out, reverse=True)]
 
 
 def recall_armies(g, sleep):
