@@ -1041,8 +1041,8 @@ def window_capture(game):
 def raise_window(hwnd):
     """Put the window above all others without stealing the keyboard (topmost on, then off again)."""
     try:
-        for z in (-1, -2):                               # HWND_TOPMOST, HWND_NOTOPMOST
-            user32.SetWindowPos(hwnd, z, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)   # NOSIZE|NOMOVE|NOACTIVATE|SHOW
+        # v392: stays always-on-top - the other window (the Claude app) came back over the game right away
+        user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)   # HWND_TOPMOST, NOSIZE|NOMOVE|NOACTIVATE|SHOW
     except Exception:
         pass
 
@@ -1068,8 +1068,8 @@ class Game:
         hide_launcher(self.hwnd)                         # v323: never work on the launcher's picture
         activate(self.hwnd)
         self.refresh()
+        raise_window(self.hwnd)                          # v392: always above every other window, so it is seen
         if user32.GetForegroundWindow() != self.hwnd:
-            raise_window(self.hwnd)                      # v390: at least above every other window, so it is seen
             log("  ! game window is not in front; clicks may not reach it")
 
     def describe(self):
