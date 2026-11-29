@@ -1908,11 +1908,14 @@ def rally_fort(g, sleep, level=10, preset=1, minutes=5, archers_only=True,
         archers_only, tt = True, ""
     elif tt in ("infantry", "cavalry"):
         archers_only = False
+    keep = tt == "loadout"                                   # "as in the loadout": nothing is touched
+    if keep:
+        tt = ""
     chk_on = bool(g.find_image("archer_check_on", 0.85))
-    if archers_only != chk_on:
+    if archers_only != chk_on and not keep:
         g.click_rel(0.652, 0.317); sleep(1.5)                # the 'archers only' tick: on for archers, off otherwise
         chk_on = bool(g.find_image("archer_check_on", 0.85))
-    log(f"    rally_fort: troops wanted: {'archers only' if archers_only else (tt or 'as in the loadout')}"
+    log(f"    rally_fort: troops wanted: {'as in the loadout' if keep else 'archers only' if archers_only else (tt or 'as in the loadout')}"
         f" - 'archers only' tick is {'on' if chk_on else 'off'}")
     if tt and g.find_image("btn_march", 0.78):
         if not _set_troop_type(g, sleep, tt, troops):
