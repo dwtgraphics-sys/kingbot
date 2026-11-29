@@ -185,7 +185,7 @@ def close_obs_error_windows():
                 b = ctypes.create_unicode_buffer(n + 1)
                 u.GetWindowTextW(h, b, n + 1)
                 t = b.value.lower()
-                if t.startswith("obs64.exe") and ("error" in t or "system" in t):
+                if (t.startswith("obs64.exe") and ("error" in t or "system" in t)) or "obs studio crash" in t:   # v381
                     found.append(h)
             return True
 
