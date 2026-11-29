@@ -3172,6 +3172,30 @@ def _send_extra_march(g, sleep, lvl, m, use_ap_items):
     return not _ap_blocked(g)
 
 
+def _recall_extra_armies(g, sleep, keep):
+    """Camped (standby) armies on the map beyond 'keep' are sent home: tap the army card on the right, then the
+    gold Return hex (curved arrow, hotkey R) that comes up over the army. 29 Nov: 5/5 armies sat camped while
+    the dashboard asked for one barbarian march."""
+    img = g.screenshot()
+    icons = _march_icons(img)
+    standby = [y for y, st in icons if st == "standby"]
+    if len(standby) <= keep:
+        return 0
+    log(f"  attack_barbarians: {len(standby)} armies camped on the map, the dashboard asks for {keep} - "
+        f"sending {len(standby) - keep} home")
+    sent = 0
+    for y in reversed(standby[keep:]):                       # bottom first, so the upper cards keep their place
+        g.click_rel(0.965, y - 0.025); sleep(1.8)
+        hit = find_icon(g, "btn_army_return", 0.6, 1.6, 11, 0.75)
+        if hit:
+            g.click_rel(hit[0], hit[1]); sleep(1.5)
+            sent += 1
+        else:
+            log("    ! the Return button did not come up for that army - left as it is")
+    log(f"  attack_barbarians: {sent} extra army(ies) sent home")
+    return sent
+
+
 def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1, need_qin=False, dry_run=False,
                       chain=True, use_ap_items=False, max_attacks=30, wait_between=40, commander1="", commander2="",
                       troops=100000, troop_type="archer", marches=1, extra_marches=None):
@@ -3192,6 +3216,11 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
     if not goto_map(g, sleep, "attack_barbarians"):
         return True
     lo, hi = sorted((int(min_level), int(max_level)))
+    allowed = max(1, int(marches or 1)) + len(extra_marches or [])
+    try:                                                     # v379 (owner): play with exactly the marches the
+        _recall_extra_armies(g, sleep, allowed)               # dashboard asks for - extra camped armies go home
+    except Exception as e:
+        log(f"    (recall check failed: {e!r})")
     kills, army_out, our_y = 0, False, None
     rounds = int(max_attacks) if chain else 1
     t_start = _t.time()
