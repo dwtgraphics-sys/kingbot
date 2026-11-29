@@ -1534,6 +1534,8 @@ def find_building(g, sleep, kind, extra=()):
     if BUILDINGS.get(kind):
         spots.append(tuple(BUILDINGS[kind]))
     spots += [tuple(p) for p in extra if p]
+    if kind == "city_hall":                                  # v375: city -> map -> city centres the camera on it
+        spots += [(0.50, 0.50), (0.50, 0.43), (0.50, 0.57), (0.43, 0.50), (0.57, 0.50), (0.46, 0.40), (0.54, 0.40)]
     seen = set()
     for (x, y) in spots:
         key = (round(x, 3), round(y, 3))
