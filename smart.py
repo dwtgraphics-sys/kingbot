@@ -939,28 +939,69 @@ def _confirm_popup(g, sleep):
         g.click_rel(*c[0]); sleep(2)
 
 
-def alliance_center(g, sleep, gifts=True, territory=True):
-    """Alliance window (O): Gifts > Rare + Normal > CLAIM ALL; Territory > CLAIM resource earnings."""
-    press_key("o"); sleep(3)
+def _ally_btn(g, name, fallback):
+    """v374: the buttons of the Alliance window by their pictures (owner's screenshots, 29 Nov)."""
+    hit = find_icon(g, name, 0.6, 1.8, 13, 0.70)
+    if hit:
+        log(f"    alliance: '{name[9:]}' found by picture at {hit[0]:.3f},{hit[1]:.3f} (match {hit[2]:.2f})")
+        return hit[0], hit[1]
+    log(f"    alliance: '{name[9:]}' picture not seen - using the usual spot")
+    return fallback
+
+
+def _ally_window_open(g):
+    img = g.screenshot()
+    return any(find_icon(g, n, 0.6, 1.8, 11, 0.70, img=img) for n in ("ally_btn_gifts", "ally_btn_territory", "ally_btn_tech"))
+
+
+def _ally_open(g, sleep):
+    for _ in range(2):
+        press_key("o"); sleep(3)                             # keyboard O = Alliance window
+        if _ally_window_open(g):
+            return True
+        recover_screen(g)
+    log("  ! alliance_center: the Alliance window (O) did not open")
+    return False
+
+
+def alliance_center(g, sleep, gifts=True, territory=True, tech_look=True):
+    """Alliance window (keyboard O): Gifts > Rare + Normal > CLAIM ALL; Territory > CLAIM resource earnings;
+    Technology > page picture kept (donating from the Queue Overview, see alliance_tech)."""
+    import cv2
+    from common import BASE
+    if not _ally_open(g, sleep):
+        return "retry"
     if gifts:
-        g.click_rel(0.724, 0.530); sleep(3)                  # Gifts
+        g.click_rel(*_ally_btn(g, "ally_btn_gifts", (0.724, 0.530))); sleep(3)
         for tab in ((0.654, 0.386), (0.515, 0.386)):         # Rare, Normal
             g.click_rel(*tab); sleep(1.5)
-            # v184: the claim button through the registry (falls back to the old spot)
             claim = find_element(g, "claim_button")
             g.click_rel(*(claim or (0.755, 0.385))); sleep(3)
             _confirm_popup(g, sleep)
         g.click_rel(0.757, 0.270); sleep(2)                  # close gifts
         log("  alliance_center: alliance gifts claimed")
+        if not _ally_window_open(g):
+            _ally_open(g, sleep)
     if territory:
-        g.click_rel(0.596, 0.530); sleep(3)                  # Territory
-        c = g.find_image("btn_territory_claim", 0.8)
+        g.click_rel(*_ally_btn(g, "ally_btn_territory", (0.596, 0.530))); sleep(3)
+        c = find_icon(g, "ally_claim", 0.6, 1.8, 13, 0.75) or None
+        c = (c[0], c[1]) if c else ((g.find_image("btn_territory_claim", 0.8) or [None])[0])
         if c:
-            g.click_rel(*c[0]); sleep(2.5)
+            g.click_rel(*c); sleep(2.5)
             _confirm_popup(g, sleep)
             log("  alliance_center: territory resources claimed")
-        g.click_rel(0.758, 0.270); sleep(2)                  # close territory
-    g.click_rel(0.758, 0.270); sleep(2)                      # close the alliance window
+        else:
+            log("  - alliance_center: no territory CLAIM button (nothing to claim now)")
+        recover_screen(g)
+    if tech_look:
+        if _ally_open(g, sleep):
+            g.click_rel(*_ally_btn(g, "ally_btn_tech", (0.560, 0.640))); sleep(3)
+            try:
+                cv2.imwrite(os.path.join(BASE, "claude_out", "ally_tech_page.png"), g.screenshot())
+            except Exception:
+                pass
+            recover_screen(g)
+    recover_screen(g)
     return True
 
 
@@ -3166,7 +3207,8 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
         cards = _queue_cards(g)
         free = [c for c in cards if not c[2]]
         log(f"    queue column: {len(cards)} army card(s), {len(free)} not gathering")
-        if army_out or (free and not g.find_image("btn_new_troop", 0.78)):
+        if army_out or free:                                 # v374: a camped army on the map is used first -
+            # a new army each round left 5/5 armies camped after the bot restarts (hold position)
             pick = None
             if free:
                 pick = next((c for c in free if our_y is not None and abs(c[1] - our_y) < 0.02), free[-1])
@@ -6472,8 +6514,56 @@ SMART["read_profile"] = read_profile
 MARCH_Y0, MARCH_DY = 0.158, 0.0537          # right army column on the map (zoomed-in view)
 
 
+_MI_CACHE = {"id": None, "v": None}
+
+
+def _march_icons(img):
+    """v374: the small round status icon at the lower right of every army card (blue tent = standby/camped,
+    green = gathering, yellow = returning, red = attacking), found where it really is. The fixed card spacing
+    (0.0537) no longer matched the column (icons now ~0.074 apart) and the gold frames of legendary commanders
+    were read as 'returning' (29 Nov: 2 camped armies shown as returning). -> [(y, status)] top to bottom."""
+    import cv2
+    if _MI_CACHE["id"] == id(img):
+        return _MI_CACHE["v"]
+    h, w = img.shape[:2]
+    x0, x1 = int(0.975 * w), int(0.993 * w)
+    hsv = cv2.cvtColor(img[int(0.17 * h):int(0.80 * h), x0:x1], cv2.COLOR_BGR2HSV)
+    kinds = (("standby", (86, 140, 120), (118, 255, 255)), ("gather", (40, 110, 110), (80, 255, 255)),
+             ("return", (15, 140, 170), (32, 255, 255)), ("attack", (0, 150, 130), (7, 255, 255)))
+    found = []
+    for name, lo, hi in kinds:
+        n, _, st, _ = cv2.connectedComponentsWithStats(cv2.inRange(hsv, lo, hi))
+        for i in range(1, n):
+            x, y, ww, hh, a = st[i]
+            if 5 <= ww <= 16 and 5 <= hh <= 16 and a >= 18 and 0.5 <= ww / max(1, hh) <= 2:
+                found.append(((y + hh / 2) / h + 0.17, name))
+    found.sort()
+    out = []
+    for y, name in found:                                   # one icon per card (cards are >= 0.05 apart)
+        if out and y - out[-1][0] < 0.035:
+            if out[-1][1] == "return" and name != "return":   # a gold frame was taken first
+                out[-1] = (y, name)
+            continue
+        out.append((y, name))
+    sure = [y for y, n in out if n != "return"]
+    if len(sure) >= 2:                                      # keep only icons on the card grid
+        import statistics
+        dy = statistics.median([b - a for a, b in zip(sure, sure[1:])])
+        if 0.04 < dy < 0.11:
+            y0 = sure[0]
+            out = [(y, n) for y, n in out if y >= y0 - 0.005 and abs(((y - y0) / dy) - round((y - y0) / dy)) * dy < 0.012]
+    _MI_CACHE.update(id=id(img), v=out)
+    return out
+
+
 def _march_status(img, k):
     import cv2
+    try:
+        icons = _march_icons(img)
+        if len(icons) >= 2 or (icons and k == 0):
+            return icons[k][1] if k < len(icons) else "march"
+    except Exception:
+        pass
     h, w = img.shape[:2]
     cy = MARCH_Y0 + MARCH_DY * k
     box = cv2.cvtColor(img[int((cy + 0.010) * h):int((cy + 0.036) * h), int(0.974 * w):int(0.993 * w)], cv2.COLOR_BGR2HSV)
