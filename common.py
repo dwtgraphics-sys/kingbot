@@ -790,7 +790,55 @@ def ensure_game_size(hwnd):
         return False
 
 
-CAPTURE = {"mode": None, "fails": 0, "off_until": 0.0, "checked": False}
+CAPTURE = {"mode": None, "fails": 0, "off_until": 0.0, "checked": False, "busy": False}
+CAPTURE_OFF_FILE = os.path.join(BASE, "capture_off.json")
+PW_TIMEOUT = 4.0     # v375: seconds a PrintWindow call may take before it counts as hung
+try:                 # v375: a hang remembered by an earlier run (the restart must not hang again)
+    with open(CAPTURE_OFF_FILE, encoding="utf-8") as _f:
+        CAPTURE["off_until"] = float(json.load(_f).get("until", 0))
+except Exception:
+    pass
+
+
+def _capture_hung():
+    """v375: PrintWindow did not return. It waits for the game's own window thread, and when the game is busy
+    (CPU 99 %, a heavy screen) it can wait for ever - the main thread froze right after 'window capture on' and
+    the watchdog restarted the bot every 15 minutes (vps-01-main 28-29 Nov, stuck #f8c06520e3 x28).
+    Window capture is switched off for 24 hours and the choice is kept on disk for the restarts."""
+    until = time.time() + 86400
+    CAPTURE["off_until"], CAPTURE["mode"] = until, None
+    try:
+        with open(CAPTURE_OFF_FILE, "w", encoding="utf-8") as f:
+            json.dump({"until": until, "why": "PrintWindow hung", "at": f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}"}, f)
+    except Exception:
+        pass
+    log(f"  ! window capture hung (PrintWindow did not answer in {PW_TIMEOUT:.0f} s) - screen grab for 24 hours")
+
+
+def _printwindow_safe(hwnd, w, h):
+    """v375: _printwindow in a helper thread with a time limit, so a hung game can never freeze the bot.
+    A helper that is still stuck blocks any new attempt (no pile of hung threads)."""
+    import threading
+    if CAPTURE["busy"]:
+        return None
+    box = {}
+
+    def work():
+        try:
+            box["frame"] = _printwindow(hwnd, w, h)
+        except Exception:
+            box["frame"] = None
+        finally:
+            CAPTURE["busy"] = False
+
+    CAPTURE["busy"] = True
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(PW_TIMEOUT)
+    if t.is_alive():
+        _capture_hung()
+        return None
+    return box.get("frame")
 
 
 def _printwindow(hwnd, w, h):
@@ -831,10 +879,9 @@ def window_capture(game):
     screen grab for 30 minutes. Returns None to mean 'use the screen grab'."""
     if time.time() < CAPTURE["off_until"]:
         return None
-    try:
-        frame = _printwindow(game.hwnd, game.w, game.h)
-    except Exception:
-        frame = None
+    frame = _printwindow_safe(game.hwnd, game.w, game.h)
+    if time.time() < CAPTURE["off_until"]:          # it hung just now
+        return None
     if frame is None or float(frame.mean()) < 8 or float(frame.std()) < 3:
         CAPTURE["fails"] += 1
         if CAPTURE["fails"] >= 3:
@@ -848,8 +895,9 @@ def window_capture(game):
             ref = cv2.cvtColor(np.array(ImageGrab.grab(bbox=(game.x, game.y, game.x + game.w, game.y + game.h),
                                                        all_screens=True)), cv2.COLOR_RGB2BGR)
             diff = float(np.abs(ref.astype(np.int16) - frame.astype(np.int16)).mean())
-        except Exception:
-            diff = 0.0                                   # no screen to compare with - the window picture is all we have
+        except Exception:                                # v375: no screen to compare with (RDP closed) - do not switch on
+            CAPTURE["checked"] = False                   # blind; use the window picture now and compare next time
+            return frame
         if diff > 30:                                    # maybe something covered the game - check again in 2 h
             CAPTURE["checked"], CAPTURE["off_until"] = False, time.time() + 7200
             log(f"  ! window capture does not match the screen (difference {diff:.0f}) - screen grab for 2 hours")

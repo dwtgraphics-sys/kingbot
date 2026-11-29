@@ -649,6 +649,18 @@ def watchdog(limit=600):
         except Exception:
             pass
 
+    def main_stack():
+        """v375: where the main thread is waiting - written with a stuck report (they came with no log at all)."""
+        try:
+            import sys, traceback
+            fr = sys._current_frames().get(threading.main_thread().ident)
+            if not fr:
+                return ""
+            return " <- ".join(f"{os.path.basename(f.filename)}:{f.lineno} {f.name}"
+                               for f in reversed(traceback.extract_stack(fr)[-6:]))
+        except Exception:
+            return ""
+
     def run():
         n = 0
         while True:
@@ -674,12 +686,16 @@ def watchdog(limit=600):
                 log_raw(f"  ! no progress for {quiet / 60:.1f} minutes"
                         + (f" in task '{tname}'" if tname else "")
                         + f" - will restart after {limit // 60} minutes")
+                st = main_stack()
+                if st:
+                    log_raw(f"    waiting in: {st}")
             if quiet > limit:
                 log(f"! Kingbot was stuck for over {limit // 60} minutes"
                     + (f" in task '{tname}'" if tname else "") + ". Restarting ...")
                 try:                                   # BRAIN-01: a stuck task is an incident (with a picture)
                     import brain
-                    brain.record("stuck", f"no progress for {limit // 60} minutes", task=tname or "-")
+                    brain.record("stuck", f"no progress for {limit // 60} minutes", task=tname or "-",
+                                 detail=main_stack() or None)
                     time.sleep(8)                      # let the screenshot upload before the restart
                     brain.upload(force=True)
                 except Exception:
