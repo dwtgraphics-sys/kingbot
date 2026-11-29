@@ -47,6 +47,18 @@ def conduct_watch(g, sleep, notify_below=100, stop_below=80, **_opts):
             alerts.fire("conduct_low", f"Conduct {v}/100", screenshot=False)
         except Exception:
             pass
+    prev, lost = None, 0
+    try:
+        prev, lost = smart.conduct_trend(v, save=False)
+        if lost > 0 or v <= lim:                             # v397: an alarming reading (lower than last time, or
+            v2 = smart.read_conduct(g, sleep)                # at the limit) is read once more: one misread digit
+            if v2 != v:                                      # must not stop the bot or send it to rest
+                log(f"  conduct_watch: two readings differ ({v} / {v2}, last time {prev}) - nothing is decided "
+                    "from a reading that is not certain; it is read again next time")
+                return True
+        smart.conduct_trend(v)
+    except Exception as e:
+        log(f"  conduct_watch: trend not saved ({e!r})")
     if v <= lim:
         smart.conduct_stop(v, lim, "conduct_watch")
         log(f"! SAFETY STOP: Conduct score {v} is at or below {lim} - the bot stops until you resume it from the dashboard.")
@@ -55,8 +67,21 @@ def conduct_watch(g, sleep, notify_below=100, stop_below=80, **_opts):
             brain.record("stuck", f"conduct safety stop: score {v} <= {lim}", task="conduct_watch", shot=True)
         except Exception:
             pass
+    elif lost > 0 and not _opts.get("no_cooldown"):
+        # v397: the score went down since the last reading - the game has just punished this account. Rest NOW:
+        # 6 hours for every point lost (at most 48), then go on by itself. 'Resume' on the dashboard ends it early.
+        hours = min(48, 6 * lost)
+        smart.conduct_stop(v, lim, f"cool-down: the score went down {prev} -> {v}", hours=hours)
+        log(f"! Conduct went DOWN {prev} -> {v}: the bot rests {hours} hours (6 h per point lost), then continues by "
+            "itself. Resume from the dashboard ends the rest early.")
+        try:
+            alerts.fire("conduct_low", f"Conduct {prev} -> {v}: الراحة {hours} ساعة ثم يكمل تلقائياً", screenshot=False)
+        except Exception:
+            pass
     elif smart.conduct_stopped():
-        smart.conduct_clear(f"conduct is {v}, above {lim}")
+        info = load_json(smart.CONDUCT_STOP_FILE, {}) or {}
+        if not info.get("until"):                            # a cool-down runs to its end; the limit stop is lifted
+            smart.conduct_clear(f"conduct is {v}, above {lim}")
     return True
 
 
@@ -608,6 +633,18 @@ def relogin_wait(g):
 WAIT_JITTER = [0.0]     # TASK-08: +/- fraction applied to every wait (smart_schedule.jitter_percent)
 
 
+def human_wait(sec, j):
+    """v397, TASK-08: a wait the way a person waits. Before: every wait x a number spread EVENLY between 1-j and
+    1+j - no person's reaction times look like that, and the short end (0.85 x) is where clicks came before the
+    game had answered. Now: mostly close to the planned time, more often a little longer than shorter, never
+    under 1-j/2, at most 1+3j - and about one wait in 50 has 'a look away' of 0.5-2.5 s on top.
+    Only when the smart schedule is on (dashboard), as before; j is its jitter setting."""
+    f = (1 - j / 2) + random.gammavariate(2.5, j / 5)      # from 1-j/2 upward: peak near 0.97, mean 1.0, long tail
+    f = min(f, 1 + 3 * j)
+    extra = random.uniform(0.5, 2.5) if sec >= 1.0 and random.random() < 0.02 else 0.0
+    return sec * f + extra
+
+
 def sleep(sec):
     captcha_watch()                                          # TASK-09 (checks every 10 s at most)
     try:
@@ -615,7 +652,7 @@ def sleep(sec):
     except Exception:
         pass
     if WAIT_JITTER[0] > 0 and sec > 0:
-        sec = sec * (1 + random.uniform(-WAIT_JITTER[0], WAIT_JITTER[0]))
+        sec = human_wait(sec, WAIT_JITTER[0])
     end = time.time() + sec
     while time.time() < end:
         check_stop()
@@ -1071,7 +1108,10 @@ def conduct_stop_wait():
     """URGENT-02: the Conduct safety stop - no game actions; answer the dashboard; re-read the score every 3 hours."""
     import json as _j
     info = load_json(smart.CONDUCT_STOP_FILE, {}) or {}
-    log(f"Conduct safety stop: score {info.get('score')} <= {info.get('limit')} - the bot does nothing in the game until you resume it.")
+    if info.get("until"):                                    # v397: a cool-down - it ends by itself
+        log(f"Conduct cool-down ({info.get('why')}): the bot does nothing in the game until {info.get('until_text')}.")
+    else:
+        log(f"Conduct safety stop: score {info.get('score')} <= {info.get('limit')} - the bot does nothing in the game until you resume it.")
     last = time.time()
     while smart.conduct_stopped():
         check_stop()
@@ -1084,8 +1124,10 @@ def conduct_stop_wait():
             raise
         except Exception:
             pass
-        ctl.write_status(state="paused", task=f"Conduct safety stop ({info.get('score')}/100 <= {info.get('limit')})")
-        if time.time() - last > 3 * 3600:
+        ctl.write_status(state="paused", task=(f"Conduct cool-down until {info.get('until_text')} ({info.get('why')})"
+                                               if info.get("until") else
+                                               f"Conduct safety stop ({info.get('score')}/100 <= {info.get('limit')})"))
+        if time.time() - last > 3 * 3600 and not info.get("until"):
             last = time.time()
             try:
                 g = get_game()

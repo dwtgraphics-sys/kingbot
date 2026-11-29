@@ -5861,16 +5861,53 @@ def read_conduct(g, sleep):
 
 
 def conduct_stopped():
-    return os.path.isfile(CONDUCT_STOP_FILE)
-
-
-def conduct_stop(score, limit, why=""):
-    import json as _j, time as _t
+    """True while a Conduct stop holds. v397: a cool-down (the score went DOWN) has an end time and ends by itself;
+    the safety stop at the limit (80) has none and holds until the owner resumes or a later reading is above it."""
+    if not os.path.isfile(CONDUCT_STOP_FILE):
+        return False
     try:
-        with open(CONDUCT_STOP_FILE, "w", encoding="utf-8") as f:
-            _j.dump({"score": score, "limit": limit, "at": _t.strftime("%Y-%m-%d %H:%M:%S"), "why": why}, f)
+        import time as _t
+        until = float((load_json(CONDUCT_STOP_FILE, {}) or {}).get("until") or 0)
+        if until and _t.time() >= until:
+            conduct_clear("the cool-down is over")
+            return False
     except Exception:
         pass
+    return True
+
+
+def conduct_stop(score, limit, why="", hours=0):
+    import json as _j, time as _t
+    try:
+        d = {"score": score, "limit": limit, "at": _t.strftime("%Y-%m-%d %H:%M:%S"), "why": why}
+        if hours:
+            d["until"] = _t.time() + hours * 3600
+            d["until_text"] = _t.strftime("%Y-%m-%d %H:%M", _t.localtime(d["until"]))
+        with open(CONDUCT_STOP_FILE, "w", encoding="utf-8") as f:
+            _j.dump(d, f)
+    except Exception:
+        pass
+
+
+CONDUCT_TREND_FILE = os.path.join(BASE, "conduct_trend.json")
+
+
+def conduct_trend(score, save=True):
+    """v397: remember each Conduct reading; returns (previous score or None, points lost since then).
+    A reading LOWER than the last one means the game has just punished the account - the one moment a pause
+    helps most. conduct_watch() turns the points lost into a cool-down (after reading the score a second time:
+    one misread digit must not send the bot to rest). save=False only compares."""
+    import time as _t
+    d = load_json(CONDUCT_TREND_FILE, {}) or {}
+    prev = d.get("score")
+    try:
+        prev = int(prev) if prev is not None else None
+    except Exception:
+        prev = None
+    if save:
+        hist = (d.get("history") or [])[-29:] + [{"t": _t.strftime("%Y-%m-%d %H:%M"), "score": score}]
+        save_json(CONDUCT_TREND_FILE, {"score": score, "at": _t.time(), "history": hist})
+    return prev, (prev - score if prev is not None and score < prev else 0)
 
 
 def conduct_clear(why=""):
