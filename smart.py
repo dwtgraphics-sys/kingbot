@@ -3090,7 +3090,13 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
     lo, hi = sorted((int(min_level), int(max_level)))
     kills, army_out, our_y = 0, False, None
     rounds = int(max_attacks) if chain else 1
+    t_start = _t.time()
     for rnd in range(rounds):
+        if rnd and _t.time() - t_start > 11 * 60:            # v371: the 15-minute task guard restarted the bot in
+            log(f"  attack_barbarians: {kills} attack(s) in 11 min - stopping here, more next round "   # the middle
+                "(so the other tasks of the round still run)")                                          # of the chain
+            _barb_close(g, sleep)
+            break
         pos, lvl = _barb_search(g, sleep, lo, hi)
         if not pos:
             log(f"  ! attack_barbarians: no barbarian level {lo}-{hi} found near")
