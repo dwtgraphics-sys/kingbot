@@ -223,7 +223,14 @@ def notify(text):
 
 
 def start(ctl, status_fn):
-    """Start the Telegram link in the background if telegram.txt exists. Returns the link or None."""
+    """Start the Telegram link in the background if telegram.txt exists. Returns the link or None.
+    v372: control.json {"telegram": {"off": true}} turns it off for that server (owner, 29 Nov: vps-04)."""
+    try:
+        if ((getattr(ctl, "data", None) or {}).get("telegram") or {}).get("off"):
+            log("Telegram is off for this server (dashboard setting) - no messages are sent.")
+            return None
+    except Exception:
+        pass
     try:
         token = open(TOKEN_FILE, encoding="utf-8-sig").read().strip()
     except Exception:
