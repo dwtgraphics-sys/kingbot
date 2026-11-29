@@ -1520,9 +1520,19 @@ def pointer_blocked(what="mouse wheel"):
             return False
         pt = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(pt))
-        other = window_at(pt.x, pt.y)
-        if not other or any(_same_owner(other, h) for h in live):
-            return False
+        other = 0
+        for attempt in (0, 1):
+            other = window_at(pt.x, pt.y)
+            if not other or any(_same_owner(other, h) for h in live):
+                g["streak"] = 0
+                return False
+            cur = CURRENT_GAME[0]                            # v402: lift the game first, as for a click (the bot's
+            if attempt == 0 and cur is not None:             # own stream window came up over the game at every
+                g["lifted"] += 1                             # start and the first drags were skipped)
+                _lift(getattr(cur, "hwnd", 0))
+                time.sleep(0.3)
+            else:
+                break
     except Exception:
         return False
     _guard_skip(what, other)
