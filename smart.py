@@ -5823,11 +5823,11 @@ def _open_characters(g, sleep):
         g.click_rel(0.150, 0.624)
     sleep(3)
     img2 = g.screenshot()
-    if _ocr_find(img2, ("graphics", "notifications", "customization")) and hit:
+    if hit and not _ocr_find(img2, ("normal characters", "create new character", "kingdom of")):
         log("  settings: still the Settings page - pressing the label itself")
         g.click_rel(hit[0], hit[1]); sleep(3)
         img2 = g.screenshot()
-        if _ocr_find(img2, ("graphics", "notifications", "customization")):
+        if not _ocr_find(img2, ("normal characters", "create new character", "kingdom of")):
             try:
                 import brain
                 brain.record("warn", "settings: the Account / Characters page did not open", task="open_characters", shot=True)
@@ -6142,6 +6142,24 @@ def sign_out(g, sleep, reason="dashboard"):
         img = g.screenshot()
         _barb_shot(g, "signout_1b_account.png")
         hit = find(("sign out", "log out", "logout", "signout", "switch account"), img)
+    if not hit:                                           # v416: the Account button opens a web window of its own
+        try:
+            import game_login
+            got = game_login.press_in_web_window(("log out", "logout", "sign out", "switch account"), 12, "sign_out")
+            if got:
+                sleep(2)
+                game_login.press_in_web_window(("confirm", "log out", "logout", "sign out", "ok", "yes"), 6, "sign_out confirm")
+                sleep(6)
+                with open(SIGNED_OUT_FILE, "w", encoding="utf-8") as f:
+                    _j.dump({"at": _t.strftime("%Y-%m-%d %H:%M"), "reason": reason}, f)
+                log("  sign_out: the account is signed out (account window) - the bot waits until someone logs in again")
+                try:
+                    notify("info", "تم تسجيل الخروج من حساب اللعبة — البوت متوقف حتى تسجّل الدخول من جديد")
+                except Exception:
+                    pass
+                return "done"
+        except Exception as e:
+            log(f"  ! sign_out: account window: {e!r}")
     if not hit:
         log("  ! sign_out: no Sign out / Switch account button on the Account page - nothing done")
         try:                                              # v407: say what WAS on the page, with its picture

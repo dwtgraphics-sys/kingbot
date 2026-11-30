@@ -278,6 +278,39 @@ class LoginWin:
         time.sleep(0.8)
 
 
+def press_in_web_window(words, wait=10, what="account window"):
+    """v416: the game's Account button opens the account centre in a window of its own (limpcbrowserex.exe) -
+    the bot's game picture never shows it, so 'Sign out' was never found. Look at every such window, press the
+    first text that matches `words` (never a NEVER word: delete / unbind / guest ...). Returns the text pressed or
+    None. The texts read are logged (e-mail addresses are hidden by the log)."""
+    end = time.time() + wait
+    seen = ""
+    while time.time() < end:
+        for h in _candidates():
+            w = LoginWin.__new__(LoginWin)
+            w.hwnd, w.full = h, False
+            try:
+                w.refresh()
+                boxes = _ocr(w.shot())
+                seen = " | ".join(b[4] for b in boxes)[:400]
+                b = _find(boxes, words)
+                if b:
+                    log(f"  {what}: pressing '{b[4]}' in the game's web window {w.w}x{w.h}")
+                    w.click_px(*_center(b))
+                    time.sleep(2)
+                    return b[4]
+            except Exception as e:
+                seen = f"(not readable: {e!r})"
+            finally:
+                try:
+                    w.pin(False)
+                except Exception:
+                    pass
+        time.sleep(1.5)
+    log(f"  {what}: no {'/'.join(words[:3])} in the game's web windows" + (f" - texts: {seen}" if seen else " (no such window)"))
+    return None
+
+
 PHRASES = ("verification code login", "password login", "enter your email address", "enter your verification code",
            "get code", "send code", "resend", "i have read and agreed", "user agreement", "start", "login now", "guest login", "log in")
 
