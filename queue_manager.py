@@ -211,6 +211,9 @@ STATUS_RE = re.compile(r"\b(idle|troop healed|healed|[il1]?d[lti1]e|standing by|
                        r"producible)\b|\d{1,2}\s*[:.]\s*\d{2}\s*[:.]\s*\d{2}")
 
 
+TIME_REM = re.compile(r"^\W*t[il1]\w{1,3}\s+(r\w*m\w*|[il1]?\s*d\b)|^\W*t[il1]\w{1,3}\s*d\b|rema[il1]n")
+
+
 def is_status(text):
     return bool(STATUS_RE.search(norm(text)))
 
@@ -230,6 +233,11 @@ def row_name(section, text):
             return f"Building Queue {m.group(1)}"
         if re.search(r"bu?i?l?ding\s*queue", low):
             return "Building Queue ?"                   # the number was not read - named by its place below
+        m = re.match(r"\W*queue\s*(\d)\b", low)          # v443: "Building" was cut off
+        if m:
+            return f"Building Queue {m.group(1)}"
+        if re.search(r"[a-z]{4,}", low) and not is_status(t):
+            return "Building Queue ?"                   # v443: a busy builder shows its job ("Lvl 9 Castle") as the title
         return None
     if section == "scout":
         m = re.search(r"scout\s*([abc8])(?:\b|$)", low)
@@ -289,6 +297,10 @@ def parse_lines(lines, start_section=None):
         if section is None:
             continue
         t = clean(text)
+        if TIME_REM.search(t.lower()):                   # v443: "Time Remaining: 1 d 01:03:25" under a busy builder /
+            if secs(norm(t)) is None:                    # research - the OCR spells it "Timo d", "Tinto Romainine:"...
+                continue                                 # no time in it: the bar reader has the time
+            t = "Training " + t[re.search(r"\d", t).start():] if re.search(r"\d", t) else t
         if section in ("heal", "donate", "materials"):          # one card: collect every fact in it
             r = single.get(section)
             if r is None:
@@ -350,7 +362,14 @@ def build(rows):
             st, left = state_of(status)
         if sec == "train":
             qm["train"].append({"name": r["name"], "unit": unit_of(r["name"]), "state": st, "left": left})
-        elif sec in ("build", "research", "scout"):
+        elif sec == "research":                          # v443: one research queue; a busy one is titled by its job
+            row = {"name": "Tech Research", "state": st, "left": left}
+            if not re.search(r"tech\s*research", r["name"].lower()):
+                row["job"] = r["name"]
+            cur = qm["research"][0] if qm["research"] else None
+            if cur is None or (cur["state"] != "busy" and st == "busy"):
+                qm["research"] = [row]
+        elif sec in ("build", "scout"):
             qm[sec].append({"name": r["name"], "state": st, "left": left})
         elif sec == "heal":
             cap = fraction(status, "capacity")
