@@ -5792,6 +5792,12 @@ def _open_characters(g, sleep):
         g.click_rel(hit[0], hit[1])
     else:
         log("  profile: the word 'Settings' was not read - using its usual spot")
+        try:                                                 # v411: what is on the profile page (texts + picture)
+            log("    profile texts: " + " | ".join(t.strip() for *_xy, t in _ocr_boxes(img, "profile.png", 1.6))[:600])
+            import brain
+            brain.record("warn", "profile: the Settings button was not found by its word", task="open_settings", shot=True)
+        except Exception:
+            pass
         g.click_rel(0.244, 0.910)
     sleep(3)
     img = g.screenshot()
