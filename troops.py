@@ -137,6 +137,24 @@ def _rows(img, top_y):
         if m:
             a["timer_raw"] = m.group(0).strip()
             a["timer_seconds"] = _secs(m)
+        try:                                         # v430: the bot's own digit reader on the row's bar ("Gathering
+            import bar_digits, os                    # 00:45:11") - the OCR text often has no usable timer
+            sb = next((b for b in rb if re.search(r"gather|return|march|prepar|rally|moving|battl|occup", b[4], re.I)), None)
+            if sb is not None:
+                by = int((sb[1] + sb[3]) / 2)
+                bar = img[max(0, by - 8):by + 8, int(0.41 * w):int(0.665 * w)]
+                try:
+                    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_out", "bars_march")
+                    os.makedirs(d, exist_ok=True)
+                    if len(os.listdir(d)) < 200:
+                        cv2.imwrite(os.path.join(d, f"m_{int(_time.time())}_{by}.png"), bar)
+                except Exception:
+                    pass
+                rd = bar_digits.read_seconds(bar)
+                if rd and rd[2] >= 0.62:
+                    a["timer_raw"], a["timer_seconds"] = rd[1], int(rd[0])
+        except Exception:
+            pass
         units = None
         for j, b in enumerate(rb):
             if re.search(r"units?", b[4], re.I):

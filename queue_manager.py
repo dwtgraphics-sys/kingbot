@@ -328,6 +328,9 @@ def build(rows):
         if sec in ("heal", "materials"):
             parts = [p_ for p_ in status.split("|") if state_of(p_)[0] != "unknown"]
             st, left = state_of(parts[-1]) if parts else ("unknown", None)
+            if st == "unknown" and re.search(r"\d\s*/\s*\d", status) and secs(norm(status)) is None:
+                st = "idle"                              # v430: the card was read (5/5) and has no timer -> idle; the
+                #                                          bold word "Idle" itself is often not read by the OCR
         else:
             st, left = state_of(status)
         if sec == "train":

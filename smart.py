@@ -6937,8 +6937,8 @@ def read_action_points(g, sleep, why=""):
             log("    action points: the profile did not open - not read")
             recover_screen(g)
             return None
-        apv = None
-        crop = _ap_bar_crop(img)
+        apv = _ap_own(img)
+        crop = _ap_bar_crop(img) if not apv else None
         if crop is not None and crop.size:
             for txt in (_ocr_bin(crop, "ap_bin.png", thr=170, scale=4.0),
                         " ".join(b[4] for b in _ocr_boxes_uncached(crop, "ap_gray.png", 4.0))):
@@ -6965,6 +6965,22 @@ def read_action_points(g, sleep, why=""):
             recover_screen(g)
         except Exception:
             pass
+        return None
+
+
+def _ap_own(img):
+    """v430: action points by the bot's own digit reader (numbers over the green bar). -> (cur, max) or None"""
+    try:
+        import bar_digits
+        crop = _ap_bar_crop(img)
+        if crop is None or not crop.size:
+            return None
+        r = bar_digits.read_text(crop, 0.72)
+        if not r or "/" not in r[0]:
+            return None
+        cur, mx = (int(x) for x in r[0].split("/")[:2])
+        return (cur, mx) if 500 <= mx <= 5000 and 0 <= cur <= mx else None
+    except Exception:
         return None
 
 
@@ -7122,7 +7138,7 @@ def read_profile(g, sleep):
                 if m and i <= 2:
                     prof["gid"] = m.group(1)
         try:                                             # UX-01: action points "cur / max" for the dashboard AP card
-            apv = _read_ap_ratio(img)
+            apv = _ap_own(img) or _read_ap_ratio(img)        # v430: own digit reader first
             if apv:
                 control.CITY["ap"] = {"cur": apv[0], "max": apv[1], "read_at": prof["read_at"]}
                 log(f"    action points: {apv[0]}/{apv[1]}")

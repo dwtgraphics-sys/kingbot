@@ -34,17 +34,20 @@ def _prep(bar):
 
 
 def _colons(m):
+    """x of every colon: two small dots one above the other (stray specks of grey words are single dots)."""
     import cv2
     n, lab, st, ce = cv2.connectedComponentsWithStats(m, connectivity=8)
-    xs = sorted((x + w / 2) for x, y, w, h, a in st[1:] if 3 <= w <= 9 and 3 <= h <= 9 and 8 <= a <= 70
-                and x > m.shape[1] * 0.35)
+    dots = sorted((x + w / 2, y + h / 2) for x, y, w, h, a in st[1:] if 2 <= w <= 14 and 2 <= h <= 14 and 4 <= a <= 160)
     g = []
-    for x in xs:
-        if g and x - g[-1][-1] < 5:
-            g[-1].append(x)
+    for x, y in dots:
+        if g and x - g[-1][-1][0] < 5:
+            g[-1].append((x, y))
         else:
-            g.append([x])
-    return [float(np.mean(v)) for v in g]
+            g.append([(x, y)])
+    strict = [float(np.mean([p[0] for p in v])) for v in g
+              if len(v) >= 2 and max(p[1] for p in v) - min(p[1] for p in v) >= 6]
+    loose = [float(np.mean([p[0] for p in v])) for v in g if v[0][0] > m.shape[1] * 0.35 and len(v) <= 3]
+    return strict, loose
 
 
 def _glyph(mask, gray):
@@ -138,13 +141,19 @@ def read_seconds(bar):
     try:
         m, gray = _prep(bar)
         cs = _colons(m)
-        if len(cs) < 2:
+        strict, loose = cs
+        pairs = [(a, b) for a in strict for b in strict if 36 <= b - a <= 64]
+        if not pairs:                             # a dot merged with a digit: one strict colon + one loose, or two loose
+            pairs = [(a, b) for a in sorted(set(strict + loose)) for b in sorted(set(strict + loose))
+                     if 36 <= b - a <= 64 and (a in strict or b in strict)]
+        if not pairs:
+            pairs = [(loose[i], loose[i + 1]) for i in range(len(loose) - 1) if 36 <= loose[i + 1] - loose[i] <= 64][-1:]
+        if not pairs:
             return None
-        c1, c2 = cs[-2], cs[-1]
-        if not 38 <= c2 - c1 <= 54:
-            return None
+        c1, c2 = pairs[-1]
+        d = c2 - c1                               # v430: windows follow the colon distance (other bar sizes too)
         got = []
-        for xa, xb in ((c1 - 44, c1 - 4), (c1 + 4, c2 - 4), (c2 + 4, min(m.shape[1], c2 + 50))):
+        for xa, xb in ((c1 - d + 2, c1 - 3), (c1 + 3, c2 - 3), (c2 + 3, min(m.shape[1], c2 + d + 4))):
             p = _pair(m, gray, xa, xb)
             if p is None:
                 return None
@@ -154,7 +163,38 @@ def read_seconds(bar):
         hh, mm, ss = int(t[:2]), int(t[2:4]), int(t[4:])
         if mm > 59 or ss > 59 or hh > 23 and False:
             return None
-        days = _days(m, gray, c1 - 44)
+        days = _days(m, gray, c1 - d + 2)
         return days * 86400 + hh * 3600 + mm * 60 + ss, (f"{days} d " if days else "") + f"{t[:2]}:{t[2:4]}:{t[4:]}", worst
+    except Exception:
+        return None
+
+
+def read_text(crop, min_score=0.70):
+    """v430: a short white number text such as '1,500/1,500' or '12,726' -> '1500/1500' / '12726' (digits by the
+    game-font samples; small marks low on the line are commas, other thin marks are the slash). None if unsure."""
+    try:
+        import cv2
+        m, gray = _prep(crop)
+        n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+        comps = sorted((int(st[i][0]), int(st[i][1]), int(st[i][2]), int(st[i][3]), int(st[i][4]), i) for i in range(1, n)
+                       if st[i][4] >= 5)
+        if not comps:
+            return None
+        hmax = max(c[3] for c in comps)
+        out, worst = "", 1.0
+        for x, y, w, h, a, i in comps:
+            if h >= 0.78 * hmax and w >= 0.25 * hmax:
+                g = _glyph((lab[:, x:x + w] == i).astype(np.uint8), gray[:, x:x + w])
+                if g is None:
+                    return None
+                dch, sc = _classify(g)
+                worst = min(worst, sc)
+                out += dch
+            elif h <= 0.55 * hmax and y + h >= max(c[1] + c[3] for c in comps) - 0.2 * hmax and y > min(c[1] for c in comps) + 0.5 * hmax:
+                continue                                 # comma / full stop
+            elif not out.endswith("/"):
+                out += "/"                               # the slash (often broken into thin pieces)
+        out = out.strip("/")
+        return (out, worst) if out and worst >= min_score else None
     except Exception:
         return None
