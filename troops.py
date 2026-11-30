@@ -169,7 +169,8 @@ def _rows(img, top_y):
         if m:
             a["x"], a["y"] = int(m.group(1)), int(m.group(2))
             a["coords"] = {"x": a["x"], "y": a["y"]}
-        if "x" not in a:                             # v435: the OCR missed the coordinates - the bot's own reader
+        if True:                                     # v435: the bot's own reader for the coordinates; v438: it goes
+            # first - the OCR dropped a digit (59 read as 5) and the same army was listed twice
             try:
                 import bar_digits
                 ba = (lo + hi) / 2 - 0.001 * h if by_btn else next((y for y in btn_rows if lo <= y < hi), None)
@@ -320,10 +321,12 @@ def read_troops(g, sleep, expected=None):
                 if key in seen:
                     continue
                 # v436: the same army seen again after scrolling, with one field read differently
-                if a.get("units") and any(o.get("units") == a["units"] and (o.get("x") is None or a.get("x") is None
-                                          or (o.get("x"), o.get("y")) == (a.get("x"), a.get("y"))) for o in out):
+                same = lambda o: o.get("units") == a["units"] and (
+                    o.get("x") is None or a.get("x") is None or (o.get("x"), o.get("y")) == (a.get("x"), a.get("y"))
+                    or (a.get("commanders") and o.get("commanders") == a.get("commanders")))     # v438
+                if a.get("units") and any(same(o) for o in out):
                     for o in out:
-                        if o.get("units") == a["units"]:
+                        if same(o):
                             for k2, v2 in a.items():
                                 if o.get(k2) in (None, "", []) and v2 not in (None, "", []):
                                     o[k2] = v2
