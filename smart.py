@@ -6142,6 +6142,23 @@ def sign_out(g, sleep, reason="dashboard"):
         g.click_rel(*(acc or (0.358, 0.288))); sleep(3)   # measured 26-11 on the 946x532 window
         img = g.screenshot()
         _barb_shot(g, "signout_1b_account.png")
+        try:                                              # v418: where did the account centre open?
+            import common as _cm, ctypes as _ct
+            from ctypes import wintypes as _wt
+            seen = []
+            def _cb(hw, _):
+                if _cm.user32.IsWindowVisible(hw) and not _cm.user32.IsIconic(hw):
+                    r = _wt.RECT(); _cm.user32.GetWindowRect(hw, _ct.byref(r))
+                    if r.right - r.left >= 200 and r.bottom - r.top >= 150:
+                        seen.append(f"{_cm._win_name(hw)} {r.right - r.left}x{r.bottom - r.top}")
+                return True
+            _cm.user32.EnumWindows(_ct.WINFUNCTYPE(_ct.c_bool, _wt.HWND, _wt.LPARAM)(_cb), 0)
+            log("    sign_out: windows after Account: " + " ; ".join(seen[:12]))
+            import brain
+            brain.record("warn", "sign_out: the screen right after pressing Account", task="sign_out_account", shot=True)
+            sleep(3)
+        except Exception as e:
+            log(f"    sign_out: window list failed ({e!r})")
         hit = find(("sign out", "log out", "logout", "signout", "switch account"), img)
     if not hit:                                           # v416: the Account button opens a web window of its own
         try:
