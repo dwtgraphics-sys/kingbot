@@ -414,7 +414,27 @@ def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, t
         kind = plan.pop(0) if plan else _next_kind(kinds)
         t_search = time.time()
         press_key("f"); sleep(3)
-        if not _open_search_and_pick(g, sleep, "icon_" + kind):
+        ok_panel = _open_search_and_pick(g, sleep, "icon_" + kind)
+        if not ok_panel:                                     # v408: F did nothing far from the city (after the gem
+            log("    gather: the search did not open - back to the city and the map, then once more")   # search walked the
+            try:                                             # map; every gather of 30 Nov morning failed here)
+                recover_screen(g)
+                press_key("space"); sleep(5)                 # city
+                if goto_map(g, sleep, "gather"):
+                    sleep(1.5)
+                    hit = None
+                    try:
+                        hit = find_icon(g, "map_search_btn", min_scale=0.3, max_scale=1.6, steps=14, threshold=0.70)
+                    except Exception:
+                        pass
+                    if hit:
+                        g.click_rel(hit[0], hit[1]); sleep(3)
+                    else:
+                        press_key("f"); sleep(3)
+                    ok_panel = _open_search_and_pick(g, sleep, "icon_" + kind)
+            except Exception as e:
+                log(f"    (gather retry failed: {e!r})")
+        if not ok_panel:
             log("  ! gather: search panel did not open")
             press_key("esc"); sleep(1)
             break
@@ -2395,6 +2415,49 @@ def _march_minutes(g, mx, my):
     return hh * 60 + int(m.group(2)) + int(m.group(3)) / 60.0
 
 
+def _join_by_plus(g, img, max_troops, wanted, quiet):
+    """War page rows by their green JOIN '+' button; the row text is read: it must be a Barbarian Fort and its
+    'Rallied Army Capacity a/b' must be below max_troops. -> (fx, fy, amount, key) for join_rally, or None."""
+    import cv2, re as _re, time as _t
+    H, W = img.shape[:2]
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (50, 170, 150), (70, 255, 255))
+    n, _, st, ce = cv2.connectedComponentsWithStats(m)
+    rows = []
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        if 0.010 * W <= w <= 0.022 * W and 0.7 <= h / w <= 1.4 and a > 0.5 * w * h and 0.55 < ce[i][0] / W < 0.72:
+            rows.append((ce[i][1] / H, ce[i][0] / W))
+    if not rows:
+        return None
+    for by, bx in sorted(rows):
+        x0, x1 = int((bx - 0.36) * W), int((bx + 0.06) * W)
+        y0, y1 = int((by - 0.10) * H), int((by + 0.03) * H)
+        strip = img[max(0, y0):y1, max(0, x0):x1]
+        text = " ".join(t for *_, t in _ocr_boxes_uncached(strip, "jr_row.png", 2.5)).lower()
+        mm = _re.search(r"(\d[\d,. ]{2,})\s*/\s*(\d[\d,. ]{4,})", text)
+        amount = int(_re.sub(r"\D", "", mm.group(1))) if mm else None
+        if "fort" not in text and "barbar" not in text:
+            if not quiet:
+                log(f"  - join_rally: a rally that is not a barbarian fort - skipped ('{text[:50]}')")
+            continue
+        key = f"p{bx:.2f},{by:.2f}{amount}"
+        if amount is None:
+            log(f"  - join_rally: fort rally found but troop count not readable ('{text[:60]}') - skipped")
+            continue
+        if amount >= max_troops:
+            log(f"  - join_rally: fort rally already has {amount:,} troops (limit {max_troops:,}) - skipped")
+            continue
+        if _t.time() - JOINED.get(key, 0) < 300:
+            continue
+        if wanted and not any(wn in text for wn in wanted):
+            JOINED[key] = _t.time()
+            continue
+        log(f"    join_rally: fort rally with {amount:,} troops found by its JOIN button")
+        return bx - 0.002, by - 0.055, amount, key
+    return None
+
+
 def join_rally(g, sleep, max_troops=600000, max_armies=2, quiet=False, min_ap_reserve=0, max_march_time_minutes=0,
                target_types="forts", commander_preset=0, daily_cap=0, only_players=""):
     """War page (two blue flags) -> rallies on 'Barbarian Fort' only -> skip if the rally already has
@@ -2447,6 +2510,11 @@ def join_rally(g, sleep, max_troops=600000, max_armies=2, quiet=False, min_ap_re
         cv2.imwrite(os.path.join(BASE, "claude_out", "jr_page.png"), img)
         forts = g.find_image("txt_barb_fort", 0.85, img=img)
         target = None
+        if not forts:                                        # v408: the text picture did not match on this window size
+            try:                                             # (30 Nov: three joinable fort rallies on the page, 0 joined) -
+                target = _join_by_plus(g, img, int(max_troops), wanted, quiet)   # the green JOIN "+" buttons + reading
+            except Exception as e:
+                log(f"    (join_rally: reading the rows failed: {e!r})")
         for fx, fy in sorted(forts, key=lambda p: p[1]):
             x1, x2 = int((fx - 0.130) * w), int((fx - 0.018) * w)          # numbers only
             y1, y2 = int((fy + 0.027) * h), int((fy + 0.045) * h)
@@ -3325,24 +3393,32 @@ def hud_badges(img):
 
 
 def troop_bubbles(img):
-    """v389: finished troops wait in a white speech bubble with the unit portrait over the training building
-    (Crossbowman / Ballista 'Completed' on the Queue Overview). [(x, y)] relative, best first."""
-    import cv2
+    """Finished troops wait in a white speech bubble with the unit portrait over the training building.
+    v408: found by the portrait itself - a purple / blue square with a gold border inside a white bubble (the first
+    version took any white blob and also hit event icons and building menus). [(x, y)] relative, best first."""
+    import cv2, numpy as np
     H, W = img.shape[:2]
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    white = cv2.inRange(hsv, (0, 0, 195), (180, 50, 255))
-    frame = cv2.inRange(hsv, (122, 70, 70), (170, 255, 255)) | cv2.inRange(hsv, (100, 120, 90), (121, 255, 255))
-    cs, _ = cv2.findContours(white, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    core = cv2.inRange(hsv, (125, 90, 90), (165, 255, 255)) | cv2.inRange(hsv, (100, 140, 120), (121, 255, 255))
+    core = cv2.morphologyEx(core, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    gold = cv2.inRange(hsv, (15, 120, 160), (34, 255, 255))
+    white = cv2.inRange(hsv, (0, 0, 190), (180, 55, 255))
+    cs, _ = cv2.findContours(core, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     out = []
     for c in cs:
         x, y, w, h = cv2.boundingRect(c)
-        if not (0.028 * W <= w <= 0.07 * W and 0.7 <= h / w <= 1.5):
+        if not (0.016 * W <= w <= 0.045 * W and 0.6 <= h / w <= 1.5):
             continue
-        if (x / W < 0.19 and y / H < 0.9) or y / H > 0.97 or (x / W > 0.66 and y / H > 0.84):
-            continue                                   # Queue Overview panel / HUD buttons
-        p = frame[y:y + h, x:x + w].mean() / 255
-        if p >= 0.05:
-            out.append((p, (x + w / 2) / W, (y + h * 0.42) / H))
+        cx, cy = (x + w / 2) / W, (y + h / 2) / H
+        if (cx < 0.19 and cy < 0.9) or cy < 0.13 or cy > 0.93 or (cx > 0.66 and cy > 0.84):
+            continue                                   # Queue Overview panel / top HUD / button row
+        p = max(3, int(w * 0.35))
+        x0, y0, x1, y1 = max(0, x - p), max(0, y - p), min(W, x + w + p), min(H, y + h + p)
+        area = max(1, (x1 - x0) * (y1 - y0) - w * h)
+        g_ = (gold[y0:y1, x0:x1].sum() - gold[y:y + h, x:x + w].sum()) / 255 / area
+        w_ = (white[y0:y1, x0:x1].sum() - white[y:y + h, x:x + w].sum()) / 255 / area
+        if g_ >= 0.10 and w_ >= 0.18:
+            out.append((g_ + w_, cx, cy))
     return [(x, y) for _, x, y in sorted(out, reverse=True)]
 
 

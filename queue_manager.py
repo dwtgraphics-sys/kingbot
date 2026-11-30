@@ -438,27 +438,31 @@ def collect_trained(g, sleep):
     return n
 
 
-def _find_bars(crop):
-    """v333: the blue progress bars of busy rows ("Training 10:35:13", white text on blue). [(y0, y1, x0)]"""
+def _find_bars(crop, full_w=None):
+    """The progress bars of busy rows ("Training 10:35:13"). v408: found by the whole bar - its blue filled part
+    OR its grey empty part - at a fixed height. The old search needed a wide blue part, so a bar that had just
+    started (Knight, 1 d left) was never found and the others were cut too thin to read. [(y0, y1, x0)]"""
     import numpy as np
-    b, g, r = [crop[..., i].astype(int) for i in range(3)]
-    blue = (b > 150) & (r < 135) & (b - r > 55)
-    ys = np.where(blue.mean(axis=1) > 0.2)[0]
+    full_w = full_w or int(crop.shape[1] / 0.19)
+    x0, x1 = int(0.048 * full_w), min(crop.shape[1], int(0.166 * full_w))
+    seg = crop[:, x0:x1]
+    mx, mn = seg.max(axis=2), seg.min(axis=2)
+    b, g, r = [seg[..., i].astype(int) for i in range(3)]
+    bar = ((mx < 185) & (mn > 90) & (abs(b - r) < 45)) | ((b > 150) & (r < 135) & (b - r > 55))
+    ys = np.where(bar.mean(axis=1) > 0.55)[0]
     groups = []
     for y in ys:
         if groups and y - groups[-1][1] <= 2:
             groups[-1][1] = y
         else:
             groups.append([int(y), int(y)])
+    hh = max(5, int(round(full_w * 0.0068)))
     out = []
     for y0, y1 in groups:
-        if y1 - y0 < 2:
+        if not (5 <= y1 - y0 <= 18) or y0 < 0.05 * crop.shape[0]:
             continue
-        cols = np.where(blue[y0:y1 + 1].mean(axis=0) > 0.25)[0]
-        if len(cols) < 10:
-            continue
-        pad = 2
-        out.append((max(0, y0 - pad), min(crop.shape[0], y1 + pad + 1), int(cols.min())))
+        c = (y0 + y1) // 2
+        out.append((max(0, c - hh), min(crop.shape[0], c + hh + 1), x0))
     return out
 
 
@@ -468,10 +472,10 @@ def _read_bars(crop, full_w):
     import cv2, numpy as np, smart
     x_end = min(crop.shape[1], int(0.168 * full_w))
     out = []
-    for y0, y1, x0 in _find_bars(crop)[:8]:
-        bar = cv2.resize(crop[y0:y1, x0:x_end], None, fx=5, fy=5, interpolation=cv2.INTER_CUBIC)
+    for y0, y1, x0 in _find_bars(crop, full_w)[:8]:
+        bar = cv2.resize(crop[y0:y1, x0:x_end], None, fx=6, fy=6, interpolation=cv2.INTER_CUBIC)
         text = ""
-        for mode in ("gray", "bin"):                 # v354: Windows OCR misread the hard black/white picture -
+        for mode in ("bin", "gray"):                 # v408: the hard picture first - it read all three bars in tests                 # v354: Windows OCR misread the hard black/white picture -
             mn = bar.min(axis=2)                     # first a soft one (white text -> dark on light grey)
             if mode == "gray":
                 m = 255 - mn
@@ -482,6 +486,7 @@ def _read_bars(crop, full_w):
             boxes = smart._ocr_boxes_uncached(cv2.cvtColor(m, cv2.COLOR_GRAY2BGR), f"qm_bar_{mode}.png", 1.0)
             text = " ".join(t for _, t in sorted((bx1, t) for bx1, by1, bx2, by2, t in boxes))
             text = re.sub(r"(\d)\s*-\s*(\d)", r"\1:\2", text).strip()
+            text = re.sub(r"\b(\d)\s*d\s*(\d)", r"\1 d \2", text).strip(" .|];'")
             if text and secs(norm(text)) is not None:
                 break
         if text and is_status(text):
@@ -805,6 +810,22 @@ def run(g, sleep, train=True, heal=True, build=True, research=True, donate=True,
         except Exception:
             pass
         for r in need:
+            if r["state"] == "done":                         # v408: "Completed" - the troops wait in the bubble over the
+                try:                                         # building; the row tap only moves the camera there, so the
+                    if open_panel(g, sleep) is not None and tap_row(      # training window never opened (30 Nov, infantry)
+                            g, sleep, "train", match=lambda q, u=r["unit"]: unit_of(q["name"]) == u):
+                        sleep(3.0)
+                        import smart as _sm2
+                        spots = sorted(_sm2.troop_bubbles(g.screenshot()), key=lambda p: abs(p[0] - 0.5) + abs(p[1] - 0.45))
+                        if spots:
+                            g.click_rel(*spots[0]); sleep(2.5)
+                            log(f"    train: {r['unit']}: finished troops collected from the bubble over the building")
+                        else:
+                            log(f"    ! train: {r['unit']} is 'Completed' but its bubble was not seen")
+                            _shot(g, f"qm_done_nobubble_{r['unit']}.png")
+                        _sm2.recover_screen(g)
+                except Exception as e:
+                    log(f"    (collecting finished {r['unit']} failed: {e!r})")
             res = train_unit(g, sleep, r["unit"], tiers.get(r["unit"], 4))
             if res == "no_res":
                 TRAIN_NORES["at"] = time.time()
