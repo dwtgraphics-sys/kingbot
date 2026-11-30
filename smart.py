@@ -5796,6 +5796,7 @@ def _open_characters(g, sleep):
             log("    profile texts: " + " | ".join(t.strip() for *_xy, t in _ocr_boxes(img, "profile.png", 1.6))[:600])
             import brain
             brain.record("warn", "profile: the Settings button was not found by its word", task="open_settings", shot=True)
+            sleep(3)                                         # the picture is taken in the background - keep the page
         except Exception:
             pass
         g.click_rel(0.244, 0.910)
