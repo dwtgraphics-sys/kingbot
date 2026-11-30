@@ -17,6 +17,7 @@ try:
     import queue_manager
     import automation
     import alerts
+    import events_today
     import kb_guard
     import game_login
     smart.SMART["queue_manager"] = queue_manager.run
@@ -435,6 +436,10 @@ def captcha_watch(force=False):
     except Exception:
         return
     alerts.shield_watch()                                    # TASK-18: shield ended -> one alert
+    try:
+        events_today.tick()                                  # daily: events that start today -> customer's Telegram/Discord
+    except Exception:
+        pass
     if not seen and smart.NETDROP[0]:
         netdrop_wait(g)                                      # TASK-20: network drop / maintenance
         return

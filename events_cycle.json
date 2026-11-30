@@ -1,0 +1,167 @@
+{
+ "_note": "Rise of Kingdoms event cycle of established kingdoms (UTC, events start 00:00 UTC). start = one known start date, every = repeat in days, approx = repeat not confirmed yet. Source: owner's calendar screenshots 2026-11-30.",
+ "events": [
+  {
+   "k": "mge",
+   "n": "The Mightiest Governor",
+   "ar": "أقوى حاكم",
+   "start": "2026-11-30",
+   "days": 6,
+   "every": 14,
+   "color": "#e23a55",
+   "img": "https://drive.google.com/thumbnail?id=1lQDIQVai5nsIh7ssVWm9ToLjDgQBQ0qh&sz=w200",
+   "troops": [
+    "Cavalry",
+    "Infantry",
+    "Archer"
+   ]
+  },
+  {
+   "k": "rom",
+   "n": "Realm of Mystique",
+   "ar": "عالم الغموض",
+   "start": "2026-11-30",
+   "days": 2,
+   "every": 14,
+   "color": "#8a4dff",
+   "img": "https://drive.google.com/thumbnail?id=1VEJLXihouPGDeFzQ8RH-PeS2cuU-1Z79&sz=w200"
+  },
+  {
+   "k": "wof",
+   "n": "Wheel of Fortune",
+   "ar": "عجلة الحظ",
+   "start": "2026-12-01",
+   "days": 3,
+   "every": 14,
+   "color": "#e9b949",
+   "img": "https://drive.google.com/thumbnail?id=1_PVJCJs3ajqGmc-loW8t4_jpz6Xn0iGT&sz=w200",
+   "troops": [
+    "Cavalry",
+    "Infantry",
+    "Archer"
+   ]
+  },
+  {
+   "k": "golden",
+   "n": "The Golden Kingdom",
+   "ar": "المملكة الذهبية",
+   "start": "2026-12-02",
+   "days": 3,
+   "every": 14,
+   "color": "#d9a520",
+   "img": "https://drive.google.com/thumbnail?id=1i8UaStAUbgs6x-IOcYsXv8z9Zh2TDrHo&sz=w200"
+  },
+  {
+   "k": "olympia",
+   "n": "Champions of Olympia",
+   "ar": "أبطال أولمبيا",
+   "start": "2026-12-05",
+   "days": 2,
+   "every": 7,
+   "color": "#2f8fd8",
+   "img": "https://drive.google.com/thumbnail?id=1nLFWPxRP2VsNJtNPgzCrBpNmxIbUuThB&sz=w200"
+  },
+  {
+   "k": "reserve",
+   "n": "Strategic Reserve",
+   "ar": "الاحتياطي الاستراتيجي",
+   "start": "2026-12-05",
+   "days": 4,
+   "every": 21,
+   "color": "#1fb5a3",
+   "img": "https://drive.google.com/thumbnail?id=1yjPlYde8xzi_jImDFS6VjA177uP3n_Jt&sz=w200"
+  },
+  {
+   "k": "ceroli",
+   "n": "Ceroli Crisis",
+   "ar": "أزمة سيرولي",
+   "start": "2026-12-07",
+   "days": 3,
+   "every": 14,
+   "color": "#38b26a",
+   "img": "https://drive.google.com/thumbnail?id=1Tauz8O4J0ZotFyT1Eg4DLtqTkXf0-1Ow&sz=w200"
+  },
+  {
+   "k": "dhalruk",
+   "n": "Dhalruk’s Puzzle Box",
+   "ar": "صندوق ألغاز دالروك",
+   "start": "2026-12-21",
+   "days": 2,
+   "every": 28,
+   "color": "#9b59d6",
+   "approx": true
+  },
+  {
+   "k": "esmeralda",
+   "n": "Esmeralda’s House",
+   "ar": "بيت إزميرالدا",
+   "start": "",
+   "days": 0,
+   "every": 0,
+   "color": "#2ec4a0",
+   "approx": true
+  },
+  {
+   "k": "arkreg",
+   "n": "Ark of Osiris registration",
+   "ar": "تسجيل سفينة أوزيريس",
+   "start": "2026-12-09",
+   "days": 3,
+   "every": 14,
+   "color": "#7f8ea3",
+   "img": "https://drive.google.com/thumbnail?id=1ATP6EmKIu_yYUd4yctJbd0dmMBFCMX53&sz=w200"
+  },
+  {
+   "k": "goldheads",
+   "n": "20 Gold Heads",
+   "ar": "20 رأساً ذهبياً",
+   "start": "2026-12-11",
+   "days": 2,
+   "every": 14,
+   "color": "#e0a030",
+   "img": "https://drive.google.com/thumbnail?id=1h10gmjxSy2F2OsVMUNCO6AG5WIcgbxNB&sz=w200"
+  },
+  {
+   "k": "egg",
+   "n": "Egg / Hammer",
+   "ar": "البيضة / المطرقة",
+   "start": "2026-12-11",
+   "days": 2,
+   "every": 14,
+   "color": "#e07030",
+   "img": "https://drive.google.com/thumbnail?id=1qP4LKfzZ7j7939fO3yG7Dha4pL1k0xsa&sz=w200"
+  },
+  {
+   "k": "ark",
+   "n": "Ark of Osiris",
+   "ar": "سفينة أوزيريس",
+   "start": "2026-12-12",
+   "days": 2,
+   "every": 14,
+   "color": "#3a6fe0",
+   "img": "https://drive.google.com/thumbnail?id=1ATP6EmKIu_yYUd4yctJbd0dmMBFCMX53&sz=w200"
+  },
+  {
+   "k": "mtg",
+   "n": "More Than Gems",
+   "ar": "أكثر من الجواهر",
+   "start": "2026-12-05",
+   "days": 2,
+   "every": 28,
+   "color": "#d23a7a",
+   "approx": true,
+   "img": "https://drive.google.com/thumbnail?id=1ZUf9_OUyLedY9z1vkLs7k_EPTRUAxBqZ&sz=w200"
+  },
+  {
+   "k": "armament",
+   "n": "Armament, Reveal Thyself",
+   "ar": "أيها السلاح، اكشف عن نفسك",
+   "start": "2026-12-07",
+   "days": 2,
+   "every": 28,
+   "color": "#5aa832",
+   "approx": true,
+   "img": "https://drive.google.com/thumbnail?id=1PuJC-0WJqGQ1XYNDlvU_GZJytnSRVZ1o&sz=w200"
+  }
+ ]
+}
