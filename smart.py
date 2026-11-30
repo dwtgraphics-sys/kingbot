@@ -288,6 +288,18 @@ def _queue_full(g):
     return bool(g.find_image("queue_full", 0.92))
 
 
+def march_slots(ch_level=None, kvk_bonus=0):
+    """v423 (owner + guides): how many marches a city has. City Hall 1-4: 1, 5-10: 2, 11-16: 3, 17-21: 4,
+    22-25: 5. In a Kingdom-vs-Kingdom season the crystal technology can add up to 2 more (max 7). The counter
+    in the game (X/Y on the armies list) always wins when it is readable; this is the fallback."""
+    try:
+        ch = int(ch_level if ch_level is not None else (city_hall_level() or 0))
+    except Exception:
+        ch = 0
+    base = 5 if ch >= 22 or ch <= 0 else 4 if ch >= 17 else 3 if ch >= 11 else 2 if ch >= 5 else 1
+    return max(1, min(7, base + max(0, min(2, int(kvk_bonus or 0)))))
+
+
 def _marches_out(g):
     """v136: (armies out, march slots) from the counter at the top right of the map; status icons as fallback."""
     img = g.screenshot()
@@ -296,7 +308,7 @@ def _marches_out(g):
         n = 0
         while n < 5 and _march_status(img, n) != "march":
             n += 1
-    return int(n), int(mx or 5)
+    return int(n), int(mx or march_slots())
 
 
 def _balanced_kinds(kinds, target_ratios, n):
@@ -396,7 +408,7 @@ def _smart_ratios():
     return {"food": 28, "wood": 28, "stone": 22, "gold": 22}
 
 
-def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, target_ratios=None, smart_gather=False):
+def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, target_ratios=None, smart_gather=False, send_marches=0):
     """Map > search (F) > resource type > SEARCH > GATHER > New Troop > MARCH, for each free march slot.
     Resource types rotate food > wood > stone > gold.
     v136: reserve = march slots kept free (e.g. 1 for a barbarian fort rally).
@@ -428,6 +440,16 @@ def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, t
                 break
         if _march_cap_reached(g, "gather"):
             break
+        try:                                                 # v423 (owner): "number of marches for gathering"
+            lim = int(send_marches or 0)
+            if lim > 0:
+                n_out, n_max = _marches_out(g)
+                if n_out >= lim:
+                    log(f"  gather: {n_out} armies are out - the dashboard allows {lim} march(es) for gathering; "
+                        f"{max(0, n_max - n_out)} stay free")
+                    break
+        except Exception:
+            pass
         kind = plan.pop(0) if plan else _next_kind(kinds)
         t_search = time.time()
         press_key("f"); sleep(3)

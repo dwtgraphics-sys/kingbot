@@ -2005,7 +2005,14 @@ def _tasks_sig(d):
         # v413: only a real save from the dashboard counts ("sent_at" changes with every save). The task list
         # itself is also changed by the bot (automation rules, inserted tasks), which restarted the round after
         # nearly every task on 30 Nov - rallies, gathering and gems were never reached.
-        return str((d or {}).get("sent_at") or "")
+        d = d or {}                                          # v423: ...and only when the set of enabled activities
+        on = sorted(t.get("routine", "") for t in (d.get("tasks") or []) if t.get("enabled"))   # really changed (the owner
+        if ROUND_SIG[0] and str(d.get("sent_at") or "") == ROUND_SIG[0].split("|")[0]:           # saved 5 times in 12 min:
+            return ROUND_SIG[0]                              # every save restarted the round before the later tasks)
+        if ROUND_SIG[0] and ",".join(on) == ROUND_SIG[0].split("|", 1)[-1]:
+            ROUND_SIG[0] = str(d.get("sent_at") or "") + "|" + ",".join(on)
+            return ROUND_SIG[0]
+        return str(d.get("sent_at") or "") + "|" + ",".join(on)
     except Exception:
         return None
 
@@ -2210,10 +2217,10 @@ def one_round(settings):
         times = t.get("times", 1)
         t = dict(t)
         if name == "gather_gems":                            # v88: the stepper = how many armies go to gems (max 5)
-            t["max_armies"] = max(1, min(5, int(times or 1)))
+            t["max_armies"] = max(1, min(7, int(times or 1)))   # v423: up to 7 (KvK crystal tech)
             times = 1
         elif name in ("gather",):                            # v88: automatic - every free army
-            t["max_armies"] = 5
+            t["max_armies"] = 7
             times = 1
         else:
             times = 1 if name not in ("collect_city",) else max(1, int(times or 1))
