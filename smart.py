@@ -383,12 +383,29 @@ def _apply_preset(g, sleep, task):
     return ok
 
 
-def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, target_ratios=None):
+def _smart_ratios():
+    """v421 (owner's idea 4): the shares a growing city spends. Below City Hall 16 most upgrades cost food and wood,
+    later stone and gold count as much."""
+    try:
+        import control
+        lvl = int(control.CITY.get("city_hall_level") or 0)
+    except Exception:
+        lvl = 0
+    if lvl and lvl < 16:
+        return {"food": 35, "wood": 35, "stone": 15, "gold": 15}
+    return {"food": 28, "wood": 28, "stone": 22, "gold": 22}
+
+
+def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, target_ratios=None, smart_gather=False):
     """Map > search (F) > resource type > SEARCH > GATHER > New Troop > MARCH, for each free march slot.
     Resource types rotate food > wood > stone > gold.
     v136: reserve = march slots kept free (e.g. 1 for a barbarian fort rally).
     TASK-02: balanced_mode = instead of rotating, send each march to the type that is most below its target share
     (target_ratios {"food": 40, "wood": 30, ...} in percent) of the city stock."""
+    if smart_gather:                                         # v421: the most-needed resource first, shares by City Hall level
+        balanced_mode, target_ratios = True, _smart_ratios()
+        log("    smart gathering: the resource the city is shortest of goes first (" +
+            ", ".join(f"{k} {v}%" for k, v in target_ratios.items()) + ")")
     plan = _balanced_kinds(kinds, target_ratios, max_armies) if balanced_mode else None
     try:
         reserve = max(0, min(4, int(reserve or 0)))
