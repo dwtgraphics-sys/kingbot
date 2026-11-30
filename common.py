@@ -401,6 +401,20 @@ def tavern_result(img, rx, ry):
         return False
 
 
+def commander_reveal(g, img, rx, ry):
+    """v424: the commander page after a chest (new commander, or 'You already own this commander and will receive
+    ... Sculpture x10 instead'): ONE cyan CONFIRM on the LEFT under the commander's 'History' text, no CANCEL.
+    It was taken for 'Exit the game?' (CONFIRM is on the left there too) and the tavern stopped on it (30 Nov).
+    Pressed only when the 'History' heading is seen where that page has it AND there is no CANCEL beside."""
+    try:
+        if not (rx < 0.3 and 0.6 < ry < 0.85):
+            return False
+        hit = [p for p in (g.find_image("cmd_reveal_history", 0.85, img=img) or []) if p[0] < 0.2 and 0.3 < p[1] < 0.5]
+        return bool(hit) and _cancel_right_of(img, rx, ry) is None
+    except Exception:
+        return False
+
+
 def confirm_alone(img, rx, ry):
     """v322: True only when a CONFIRM button stands alone in the middle (a reward / commander card).
     'Exit the game?' has CONFIRM on the LEFT and CANCEL on the right. On vps-04-c001 OCR read nothing and the
@@ -620,6 +634,10 @@ def recover_screen(g=None, tries=4):
                 return True
         if cf and tavern_result(img, *cf[0]):            # v331: tavern chest result - CONFIRM just closes it
             log("  ! the tavern chest result was open - pressing CONFIRM (never OPEN)")
+            g._click_absolute(*cf[0]); time.sleep(2.5)
+            continue
+        if cf and commander_reveal(g, img, *cf[0]):      # v424: commander page after a chest - CONFIRM closes it
+            log("  ! a commander page (after a chest) was open - pressing its CONFIRM")
             g._click_absolute(*cf[0]); time.sleep(2.5)
             continue
         if cf and not confirm_alone(img, *cf[0]):        # v322: a two-button dialog - maybe "Exit the game?"

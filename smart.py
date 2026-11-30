@@ -4432,6 +4432,10 @@ def tavern(g, sleep, max_open=12):
             if cf and _cm.tavern_result(img2, *cf[0]):                   # v331: chest result (CONFIRM + orange OPEN)
                 g.click_rel(*cf[0]); sleep(2.5)
                 continue
+            if cf and _cm.commander_reveal(g, img2, *cf[0]):          # v424: commander page - CONFIRM closes it
+                log("  tavern: commander page after the chest - pressing CONFIRM")
+                g.click_rel(*cf[0]); sleep(2.5)
+                continue
             if cf and not _cm.confirm_alone(img2, *cf[0]):    # v322: never the CONFIRM of "Exit the game?"
                 log("  ! tavern: a two-button CONFIRM dialog is open - not pressing it")
                 break

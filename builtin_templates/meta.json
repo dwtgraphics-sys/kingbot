@@ -205,5 +205,8 @@
  },
  "profile_settings": {
   "width": 946
+ },
+ "cmd_reveal_history": {
+  "width": 946
  }
 }
