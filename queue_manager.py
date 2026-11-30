@@ -473,6 +473,14 @@ def _read_bars(crop, full_w):
     x_end = min(crop.shape[1], int(0.168 * full_w))
     out = []
     for y0, y1, x0 in _find_bars(crop, full_w)[:8]:
+        try:                                         # v424: raw bars kept for building the bot's own digit reader
+            import os, time as _tm
+            d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_out", "bars")
+            os.makedirs(d, exist_ok=True)
+            if len(os.listdir(d)) < 400:
+                cv2.imwrite(os.path.join(d, f"bar_{int(_tm.time())}_{y0}.png"), crop[y0:y1, x0:x_end])
+        except Exception:
+            pass
         bar = cv2.resize(crop[y0:y1, x0:x_end], None, fx=6, fy=6, interpolation=cv2.INTER_CUBIC)
         text = ""
         for mode in ("bin", "gray"):                 # v408: the hard picture first - it read all three bars in tests                 # v354: Windows OCR misread the hard black/white picture -
