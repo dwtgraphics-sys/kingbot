@@ -288,6 +288,12 @@ def read_troops(g, sleep, expected=None):
     try:
         for page in range(4):
             rows = _rows(img, top)
+            try:                                               # v434: the frame itself, to tune the readers on real pictures
+                import cv2, os
+                cv2.imwrite(os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_out", f"troops_full_{page}.png"), img)
+                log(f"    troops: page {page}: {len(rows)} row(s), list top y={int(top)}")
+            except Exception:
+                pass
             new = 0
             for a in rows:
                 key = (a.get("x"), a.get("y"), a.get("units"), tuple(a.get("commanders") or ()))
