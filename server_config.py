@@ -69,9 +69,37 @@ def get(key, default=None):
     return local().get(key, os.environ.get(key, default))
 
 
+ID_FILE = os.path.join(BASE, "server_id.txt")       # v425: the last known name of this server
+
+
+def _ok_id(sid):
+    sid = str(sid or "").strip()
+    return sid if sid and sid.replace("-", "").replace("_", "").isalnum() else ""
+
+
 def server_id():
-    sid = str(get("SERVER_ID", DEFAULT_ID) or DEFAULT_ID).strip()
-    return sid if sid.replace("-", "").replace("_", "").isalnum() else DEFAULT_ID
+    """This server's name. v425: it is also kept in server_id.txt - if local_config.json is deleted or broken
+    (30 Nov: the owner lost it by a wrong click), the bot keeps its own name instead of falling back to
+    vps-01-main and writing over the main server's status and settings."""
+    sid = _ok_id(get("SERVER_ID", ""))
+    if sid:
+        try:
+            if not os.path.isfile(ID_FILE) or open(ID_FILE, encoding="utf-8").read().strip() != sid:
+                with open(ID_FILE, "w", encoding="utf-8") as f:
+                    f.write(sid)
+        except Exception:
+            pass
+        return sid
+    try:
+        kept = _ok_id(open(ID_FILE, encoding="utf-8").read())
+    except Exception:
+        kept = ""
+    if kept:
+        if time.time() - _ERR.get("idfile", 0.0) > 1800:
+            _ERR["idfile"] = time.time()
+            _log(f"! local_config.json has no SERVER_ID (missing or broken) - staying '{kept}' (server_id.txt)")
+        return kept
+    return DEFAULT_ID
 
 
 _ERR = {"logged": 0.0}
