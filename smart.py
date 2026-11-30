@@ -6921,8 +6921,9 @@ def _ap_bar_crop(img):
         return None
     y, _, x0, x1 = best
     y += int(0.15 * h)
-    top, bot = max(0, y - int(0.050 * h)), max(1, y - int(0.008 * h))
-    return img[top:bot, x0 + int((x1 - x0) * 0.40):min(w, x1 + int(0.012 * w))]
+    # v432: the numbers sit directly on the bar - the first crop ended 4 px above it and cut them in half
+    top, bot = max(0, y - int(0.036 * h)), max(1, y - 1)
+    return img[top:bot, x0 + int((x1 - x0) * 0.40):min(w, x1 + 2)]
 
 
 def read_action_points(g, sleep, why=""):
