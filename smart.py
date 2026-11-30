@@ -1872,6 +1872,12 @@ def rally_fort(g, sleep, level=10, preset=1, minutes=5, archers_only=True,
     import time as _t
     if not (primary_commander or "").strip():                       # TASK-07: per-task commander preset
         primary_commander, secondary_commander = _preset("rallies")
+    apv = read_action_points(g, sleep, "the fort rally")       # v422 (owner): read before every rally
+    if apv:
+        if apv[0] < 150:
+            log(f"  - rally_fort: {apv[0]} action points - a fort rally needs 150; waiting (no AP items used)")
+            return True
+        RALLY_STATE["stop_until"] = 0                        # enough points: an earlier 'paused' no longer holds
     if _t.time() < RALLY_STATE["stop_until"]:
         log("  - rally_fort: paused (no action points earlier) - will try again later")
         return True
@@ -3524,6 +3530,12 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
     import time as _t
     if not (commander1 or "").strip():                              # TASK-07: per-task commander preset
         commander1, commander2 = _preset("barbarians")
+    apv = read_action_points(g, sleep, "the barbarian attack")     # v422 (owner): read before every attack task
+    if apv:
+        if apv[0] < 50 and not use_ap_items:
+            log(f"  - attack_barbarians: {apv[0]} action points - an attack needs up to 50; waiting (no AP items used)")
+            return True
+        BARB_STATE["stop_until"] = 0
     if _t.time() < BARB_STATE["stop_until"]:
         log("  - attack_barbarians: paused (no action points earlier)")
         return True
@@ -6855,6 +6867,70 @@ def _kp_popup(g, sleep):
         return None
     finally:
         g.click_rel(0.15, 0.80); sleep(1.5)                  # close the popup (blank part of the profile panel)
+
+
+def _ap_bar_crop(img):
+    """The 'Action Points  1,500/1,500' numbers on the open profile: the strip right above the long green bar
+    (owner: the green line marked with the green bottle). Returns the BGR crop or None."""
+    import cv2, numpy as np
+    h, w = img.shape[:2]
+    reg = img[int(0.15 * h):int(0.60 * h), :int(0.32 * w)]
+    hsv = cv2.cvtColor(reg, cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (40, 140, 140), (78, 255, 255))
+    best = None
+    for y in range(m.shape[0]):
+        xs = np.where(m[y] > 0)[0]
+        if len(xs) >= 0.10 * w and (best is None or len(xs) > best[1]):
+            best = (y, len(xs), int(xs.min()), int(xs.max()))
+    if not best:
+        return None
+    y, _, x0, x1 = best
+    y += int(0.15 * h)
+    top, bot = max(0, y - int(0.050 * h)), max(1, y - int(0.008 * h))
+    return img[top:bot, x0 + int((x1 - x0) * 0.40):min(w, x1 + int(0.012 * w))]
+
+
+def read_action_points(g, sleep, why=""):
+    """v422 (owner): open the governor profile, read the action points over the green bar, close it.
+    Run before every fort rally and every barbarian attack. Returns (cur, max) or None; saved for the dashboard."""
+    import re, control, time as _t
+    try:
+        recover_screen(g); sleep(0.8)
+        g.click_rel(0.030, 0.040); sleep(3)
+        img = g.screenshot()
+        if not _profile_open(img):
+            log("    action points: the profile did not open - not read")
+            recover_screen(g)
+            return None
+        apv = None
+        crop = _ap_bar_crop(img)
+        if crop is not None and crop.size:
+            for txt in (_ocr_bin(crop, "ap_bin.png", thr=170, scale=4.0),
+                        " ".join(b[4] for b in _ocr_boxes_uncached(crop, "ap_gray.png", 4.0))):
+                t = (txt or "").replace("O", "0").replace("o", "0").replace("l", "1").replace("I", "1")
+                m = re.search(r"(\d[\d,\.]*)\s*/\s*(\d[\d,\.]*)", t)
+                if m:
+                    cur, mx = int(re.sub(r"\D", "", m.group(1))), int(re.sub(r"\D", "", m.group(2)))
+                    if 500 <= mx <= 5000 and 0 <= cur <= mx:
+                        apv = (cur, mx)
+                        break
+        if not apv:
+            apv = _read_ap_ratio(img)
+        g.click_rel(0.271, 0.025); sleep(1.5)                 # X of the profile
+        recover_screen(g)
+        if apv:
+            control.CITY["ap"] = {"cur": apv[0], "max": apv[1], "read_at": _t.strftime("%Y-%m-%d %H:%M")}
+            log(f"    action points: {apv[0]:,}/{apv[1]:,}" + (f" (before {why})" if why else ""))
+        else:
+            log("    action points: the number over the green bar was not readable")
+        return apv
+    except Exception as e:
+        log(f"    (action points read failed: {e!r})")
+        try:
+            recover_screen(g)
+        except Exception:
+            pass
+        return None
 
 
 def _read_ap_ratio(img):
