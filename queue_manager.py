@@ -481,6 +481,20 @@ def _read_bars(crop, full_w):
                 cv2.imwrite(os.path.join(d, f"bar_{int(_tm.time())}_{y0}.png"), crop[y0:y1, x0:x_end])
         except Exception:
             pass
+        try:                                         # v429: the bot's own digit reader first (game font samples) -
+            import bar_digits, os, time as _tm       # Windows OCR read only 2 of 30 of these tiny timers
+            rd = bar_digits.read_seconds(crop[y0:y1, x0:x_end])
+            if rd and rd[2] >= 0.80:
+                out.append((float((y0 + y1) / 2), float(x0), "Training " + rd[1]))
+                try:
+                    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_out", "qm_bars.txt"),
+                              "a", encoding="utf-8") as f:
+                        f.write(f"{_tm.strftime('%H:%M:%S')} own reader: {rd[1]} (score {rd[2]:.2f})\n")
+                except Exception:
+                    pass
+                continue
+        except Exception as e:
+            log(f"    (own timer reader failed: {e!r})")
         bar = cv2.resize(crop[y0:y1, x0:x_end], None, fx=6, fy=6, interpolation=cv2.INTER_CUBIC)
         text = ""
         for mode in ("bin", "gray"):                 # v408: the hard picture first - it read all three bars in tests                 # v354: Windows OCR misread the hard black/white picture -
