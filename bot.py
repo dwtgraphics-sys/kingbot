@@ -1588,8 +1588,37 @@ def run_routine(g, name, steps):
     return True
 
 
+PANEL_PAUSE = os.path.join(BASE, "panel_pause.flag")
+PANEL_BEAT = os.path.join(BASE, "panel.pid")
+
+
+def start_panel():
+    """v406 (owner): the small Kingbot window in the bottom-right corner replaces the black command window,
+    which is minimized to the taskbar (not closed - the launcher and the watchdog still need it)."""
+    try:
+        import subprocess, ctypes
+        fresh = os.path.exists(PANEL_BEAT) and time.time() - os.path.getmtime(PANEL_BEAT) < 20
+        if not fresh:
+            pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+            subprocess.Popen([pyw if os.path.exists(pyw) else sys.executable, os.path.join(BASE, "panel.py")],
+                             cwd=BASE, close_fds=True, creationflags=0x00000008 | 0x00000200)
+            time.sleep(4)
+            fresh = os.path.exists(PANEL_BEAT) and time.time() - os.path.getmtime(PANEL_BEAT) < 20
+        if fresh:                                            # only when the panel really runs
+            con = ctypes.windll.kernel32.GetConsoleWindow()
+            if con:
+                ctypes.windll.user32.ShowWindow(con, 7)      # SW_SHOWMINNOACTIVE
+            log("Kingbot panel is open in the bottom-right corner (command window minimized).")
+        else:
+            log("! Kingbot panel did not start - the command window stays as it is.")
+    except Exception as e:
+        log(f"! Kingbot panel: {e!r}")
+
+
 def current_settings():
     d, _ = ctl.poll()
+    if d and os.path.exists(PANEL_PAUSE):                    # v406: paused with the button of the Kingbot panel
+        d = dict(d, running=False)
     if d:
         return d, "dashboard"
     return load_json(TASKS_FILE, {}), "tasks.json"
@@ -2297,6 +2326,9 @@ def one_round(settings):
             if changed and not ctl.data.get("running", True):
                 log("Paused from dashboard.")
                 return
+            if os.path.exists(PANEL_PAUSE):
+                log("Paused from the Kingbot panel.")
+                return
             if _tasks_sig(ctl.data) != ROUND_SIG[0]:         # v396: the activities list was changed in the dashboard -
                 log("Activities changed in the dashboard - starting a new round with the new list now.")
                 return                                       # no waiting for the old round to finish
@@ -2516,6 +2548,7 @@ def main():
             "Close Kingbot and start 3_start_bot.bat with right-click > Run as administrator.")
     ctl.poll()
     watchdog()
+    start_panel()
     import telegram_link
     telegram_link.start(ctl, status_text)
     while True:

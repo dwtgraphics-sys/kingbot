@@ -1143,6 +1143,28 @@ def raise_window(hwnd):
 
 
 UNCOVER = {"at": 0.0}
+PIN = {"at": 0.0}
+
+
+def pin_game_corner(hwnd):
+    """v406 (owner): the game window always sits in the top-left corner of the screen, so the Kingbot panel
+    (bottom-right) and the game never cover each other. Checked at most every 20 s; a maximized game is left."""
+    if time.time() - PIN["at"] < 20:
+        return
+    PIN["at"] = time.time()
+    try:
+        if user32.IsZoomed(hwnd) or user32.IsIconic(hwnd):
+            return
+        r = wintypes.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r))
+        if abs(r.left) > 12 or abs(r.top) > 12:
+            user32.SetWindowPos(hwnd, 0, -7, 0, 0, 0, 0x0001 | 0x0004 | 0x0010)     # NOSIZE | NOZORDER | NOACTIVATE
+            log(f"  game window moved to the top-left corner (was at {r.left},{r.top})")
+            time.sleep(0.5)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def uncover_game(game):
@@ -1595,6 +1617,8 @@ class Game:
         hide_launcher(self.hwnd)                         # v323: never work on the launcher's picture
         activate(self.hwnd)
         self.refresh()
+        if pin_game_corner(self.hwnd):
+            self.refresh()
         raise_window(self.hwnd)                          # v392: always above every other window, so it is seen
         uncover_game(self)
         if user32.GetForegroundWindow() != self.hwnd:
