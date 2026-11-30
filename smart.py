@@ -645,9 +645,52 @@ def _gem_sched(run_max_h=4, rest_min_h=1, offset_max_min=15, day_cap_h=18):
     return True, ""
 
 
+# v420 (owner's idea 10): gem gathering always runs in one of three modes, chosen in the dashboard.
+# Each mode sets the daily gem limit and a human-looking day: a sleep block at night that starts a little
+# differently every day (and per server), sessions of limited length with rests between them.
+GEM_MODES = {
+    "simple":    {"day_limit": 600,  "sleep_h": 8, "run_max_hours": 2, "rest_min_hours": 2,   "day_cap_hours": 10, "offset": 30},
+    "intensive": {"day_limit": 1200, "sleep_h": 6, "run_max_hours": 4, "rest_min_hours": 1,   "day_cap_hours": 16, "offset": 20},
+    "danger":    {"day_limit": 2000, "sleep_h": 3, "run_max_hours": 6, "rest_min_hours": 0.5, "day_cap_hours": 20, "offset": 10},
+}
+GEM_MODE_NAMES = {"simple": "بسيط", "intensive": "مكثف (1200 جوهرة/يوم)", "danger": "خطير (2000 جوهرة/يوم)"}
+
+
+def gem_sleep_window(mode, day=None):
+    """(start_hour, length_hours) of today's night sleep for this mode, in the server's local time. The start moves
+    between 23:00 and 02:00 from day to day (fixed for a given day and server, so a restart does not change it)."""
+    import hashlib, time as _t
+    cfg = GEM_MODES.get(mode) or GEM_MODES["intensive"]
+    day = day or _t.strftime("%Y-%m-%d")
+    try:
+        import server_config
+        sid = server_config.server_id()
+    except Exception:
+        sid = "x"
+    h = int(hashlib.sha1(f"{sid}|{day}|gem-sleep".encode()).hexdigest()[:6], 16)
+    start = (23 + (h % 180) / 60.0) % 24                  # 23:00 .. 02:00
+    return start, cfg["sleep_h"]
+
+
+def gem_asleep(mode):
+    """True (and the wake-up text) while this mode's night sleep is on."""
+    import time as _t
+    lt = _t.localtime()
+    now_h = lt.tm_hour + lt.tm_min / 60.0
+    for back in (0, 1):                                   # the block may have started yesterday evening
+        day = _t.strftime("%Y-%m-%d", _t.localtime(_t.time() - back * 86400))
+        start, length = gem_sleep_window(mode, day)
+        rel = (now_h - start) % 24 if back == 0 else (now_h + 24 - start)
+        if 0 <= rel < length:
+            end = (start + length) % 24
+            return True, f"{int(end):02d}:{int(round((end % 1) * 60)) % 60:02d}"
+    return False, ""
+
+
 def gather_gems(g, sleep, max_armies=4, day_limit=1200, max_level=0, search_radius=2, avoid_combat_zones=True,
                 quiet_hours_only=False, quiet_hours=(22, 6), commander_preset=0,
-                gem_scheduler=True, run_max_hours=4, rest_min_hours=1, start_offset_max_min=15, day_cap_hours=18):
+                gem_scheduler=True, run_max_hours=4, rest_min_hours=1, start_offset_max_min=15, day_cap_hours=18,
+                gem_mode=""):
     """Look for gem deposits around the city (zoomed-out map) and send free armies to them.
     v115: stops once today's gems reach day_limit (0 = no limit).
     TASK-01 (Smart Gem Farming): max_level (2 = only level 1-2 deposits, 0 = any), search_radius 1-3 (how far the
@@ -655,6 +698,14 @@ def gather_gems(g, sleep, max_armies=4, day_limit=1200, max_level=0, search_radi
     quiet_hours_only + quiet_hours (UTC range), random pauses between sends. commander_preset is kept for the
     task-presets feature (TASK-07): the march uses the game's default troop until then."""
     import random
+    mode = gem_mode if gem_mode in GEM_MODES else "intensive"    # v420: no mode chosen yet = intensive (the old 1200)
+    m = GEM_MODES[mode]
+    day_limit, run_max_hours, rest_min_hours, day_cap_hours = m["day_limit"], m["run_max_hours"], m["rest_min_hours"], m["day_cap_hours"]
+    start_offset_max_min, gem_scheduler = m["offset"], True
+    asleep, wake = gem_asleep(mode)
+    if asleep:
+        log(f"  - gather_gems: mode '{mode}' - night rest until about {wake} (server time)")
+        return True
     if quiet_hours_only and not _hour_in(quiet_hours, time.gmtime().tm_hour):
         log(f"  - gather_gems: only in quiet hours {quiet_hours} UTC - not now")
         return True
