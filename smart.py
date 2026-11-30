@@ -5675,13 +5675,54 @@ SMART["mails"] = read_mail          # v148: the dashboard sends the task named "
 
 
 # ---------------- v110: characters - read them all, switch to the one picked in the dashboard ----------------
+def _ocr_find(img, words, area=None, avoid=("delete", "unbind", "remove", "erase")):
+    """v408: (x, y, text) of the first text containing one of `words` (relative to the whole picture), or None.
+    area = (x0, y0, x1, y1) as fractions to read only part of the picture."""
+    h, w = img.shape[:2]
+    x0, y0, x1, y1 = area or (0, 0, 1, 1)
+    sub = img[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+    for bx1, by1, bx2, by2, t in _ocr_boxes(sub, "find.png", 1.8):
+        tl = t.lower().strip()
+        if not tl or any(b in tl for b in avoid):
+            continue
+        if any(wd in tl for wd in words):
+            return ((x0 * w + (bx1 + bx2) / 2) / w, (y0 * h + (by1 + by2) / 2) / h, t)
+    return None
+
+
 def _open_characters(g, sleep):
+    """Governor profile -> Settings -> Characters (the Account page). v408: Settings and Characters are found by
+    their words - on the new vps-01 account the old fixed point for Settings was the Commanders button, so the
+    sign-out read the Commanders page. The fixed points stay only as a last resort, each page is checked."""
     recover_screen(g); sleep(1)
     if _queue_cards(g):
         _barb_close(g, sleep)
     g.click_rel(0.030, 0.040); sleep(3)                      # governor avatar -> profile
-    g.click_rel(0.244, 0.910); sleep(3)                      # settings
-    g.click_rel(0.150, 0.624); sleep(3)                      # Account / Characters
+    img = g.screenshot()
+    hit = _ocr_find(img, ("setting",), (0.0, 0.70, 1.0, 1.0))
+    if hit:
+        log(f"  profile: 'Settings' found by its word at {hit[0]:.3f},{hit[1]:.3f}")
+        g.click_rel(hit[0], hit[1])
+    else:
+        log("  profile: the word 'Settings' was not read - using its usual spot")
+        g.click_rel(0.244, 0.910)
+    sleep(3)
+    img = g.screenshot()
+    if _ocr_find(img, ("commanders owned", "commander view")):
+        log("  ! profile: that opened the Commanders page, not Settings - going back")
+        try:
+            _close_settings(g); sleep(2)
+        except Exception:
+            pass
+        return img
+    hit = _ocr_find(img, ("characters", "character management", "account"))
+    if hit:
+        log(f"  settings: '{hit[2].strip()}' found by its word")
+        g.click_rel(hit[0], hit[1])
+    else:
+        log("  settings: 'Characters' / 'Account' was not read - using its usual spot")
+        g.click_rel(0.150, 0.624)
+    sleep(3)
     return g.screenshot()
 
 

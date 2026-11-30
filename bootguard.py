@@ -100,6 +100,10 @@ def failed(err, stage="loading the bot"):
     upd = None
     try:
         import updater as upd
+        try:
+            upd.NO_WAIT[0] = True                            # v408: a server that cannot start does not wait its turn
+        except Exception:
+            pass
         if upd.check_and_update(_say):
             _say("  boot guard: a newer version was installed - starting again")
             os._exit(EXIT_CODE)

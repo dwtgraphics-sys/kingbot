@@ -1446,7 +1446,12 @@ def _do_action(g, req):
             log("  updates released - the next check installs the newest version")
         elif do == "update_now":                                 # ADM-02: check GitHub now
             import updater, control                              # v267: 'control' is local in this function
-            if updater.check_and_update(log):
+            updater.NO_WAIT[0] = True                            # v408: the owner asked - no staged-rollout wait
+            try:
+                got = updater.check_and_update(log)
+            finally:
+                updater.NO_WAIT[0] = False
+            if got:
                 control.CITY["action_done"] = str(req.get("id", ""))
                 kb_guard.command("action", req.get("id"), "update_now", "done", "new version installed - restarting")
                 _save_action_done(req.get("id"))

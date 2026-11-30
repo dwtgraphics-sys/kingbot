@@ -128,11 +128,114 @@ def _gh(url, raw=False):
     return data if raw else json.loads(data.decode("utf-8"))
 
 
+LAST_HEAD = {}
+
+# ---------------- v408: staged rollout - the test server first, the others 20 minutes later ----------------
+# A new version used to reach every server at the same minute: one mistake stopped all customers at once.
+# Now the test server (vps-01-main) installs it first. Every other server installs it only when the test server
+# has been running it for 20 minutes and is still sending its status (version, time) - and never a version the
+# test server had to step back from (boot guard). If the test server is silent for a long time, the others go on
+# after 60 minutes (6 hours if it simply has not taken the version), so a sleeping test server blocks nobody.
+# '[urgent]' in the commit message skips the wait. local_config.json {"CANARY": "off"} = install at once.
+CANARY_ID = "vps-01-main"
+CANARY_MIN = 20 * 60
+NO_WAIT = [False]                    # set by the boot guard: a server that cannot start must not wait
+_CANARY_SAID = {"v": 0, "at": 0.0}
+
+
+def _ts(text):
+    """'2026-11-30T07:01:52+01:00' / '...Z' / '2026-11-30 06:40:50' (no zone) -> epoch seconds or None."""
+    import datetime as _d
+    try:
+        t = str(text).replace("Z", "+00:00")
+        d = _d.datetime.fromisoformat(t)
+        return d.timestamp() if d.tzinfo else None
+    except Exception:
+        return None
+
+
+def canary_ok(gver, log=print):
+    """True when this server may install gver now (see the note above)."""
+    import time as _t
+    try:
+        import server_config
+        me = server_config.server_id()
+        if me == CANARY_ID or NO_WAIT[0] or str(server_config.get("CANARY", "on")).lower() in ("off", "0", "no", "false"):
+            return True
+    except Exception:
+        return True
+    try:
+        msg = ((LAST_HEAD.get("commit") or {}).get("message") or "")
+        if "[urgent]" in msg.lower():
+            return True
+        made = _ts(((LAST_HEAD.get("commit") or {}).get("committer") or {}).get("date"))
+        age = _t.time() - made if made else 10 ** 9
+    except Exception:
+        age = 10 ** 9
+
+    def wait(why):
+        if _CANARY_SAID["v"] != gver or _t.time() - _CANARY_SAID["at"] > 1800:
+            _CANARY_SAID.update(v=gver, at=_t.time())
+            log(f"Update v{gver}: {why}")
+        return False
+
+    if age < CANARY_MIN:
+        return wait(f"the test server ({CANARY_ID}) runs it first - installing here in about "
+                    f"{int((CANARY_MIN - age) / 60) + 1} min if all goes well")
+    st = None
+    try:
+        import base64
+        f = _gh(f"https://api.github.com/repos/{GH_OWNER}/kingbot-syn/contents/servers/{CANARY_ID}/outbox/status.json")
+        st = json.loads(base64.b64decode(f["content"]).decode("utf-8-sig"))
+    except Exception:
+        st = None
+    seen = _ts((st or {}).get("updated"))
+    fresh = bool(seen) and _t.time() - seen < 30 * 60
+    if not fresh:
+        if age >= 60 * 60:
+            log(f"Update v{gver}: the test server has sent no status for a while - installing (version is 60+ min old)")
+            return True
+        return wait("the test server has sent no status for a while - waiting up to 60 min")
+    boot = (st or {}).get("boot") or {}
+    rb = (boot.get("rolled_back") or {}) if isinstance(boot, dict) else {}
+    if rb and int(rb.get("from") or 0) == gver:
+        return wait(f"the test server could not start v{gver} and went back to v{rb.get('to')} - NOT installed here")
+    try:
+        cver = int(st.get("version") or 0)
+    except Exception:
+        cver = 0
+    if cver < gver:
+        if age >= 6 * 3600:
+            log(f"Update v{gver}: the test server has not taken it in 6 hours - installing")
+            return True
+        return wait(f"waiting for the test server to install it (it runs v{cver})")
+    ran = None                                              # how long the test server has been on gver
+    for h in reversed(((st.get("update") or {}).get("history")) or []):
+        if int(h.get("to") or 0) >= gver and h.get("at"):
+            try:
+                import datetime as _d
+                at = _d.datetime.strptime(h["at"], "%Y-%m-%d %H:%M:%S")
+                up = _d.datetime.fromisoformat(str(st.get("updated")).replace("Z", "+00:00")).replace(tzinfo=None)
+                ran = (up - at).total_seconds()                 # both in the test server's own clock
+            except Exception:
+                ran = None
+            break
+    if ran is None:
+        ran = age - 5 * 60                                  # no history (status sealed): judge by the version's age
+    if ran < CANARY_MIN:
+        return wait(f"the test server has run it for {max(0, int(ran / 60))} of 20 min - waiting")
+    if str(st.get("state") or "") in ("crashed", "error"):
+        return wait("the test server reports a problem - waiting")
+    return True
+
+
 def github_latest(log=print):
     """(version, sha) of the newest commit on main whose checks passed; (0, None) if none / not reachable."""
     api = f"https://api.github.com/repos/{GH_OWNER}/{GH_REPO}"
     head = _gh(f"{api}/commits/{GH_BRANCH}")
     sha = head["sha"]
+    LAST_HEAD.clear()
+    LAST_HEAD.update(head if isinstance(head, dict) else {})
     import base64
     vj = _gh(f"{api}/contents/version.json?ref={sha}")
     ver = int(json.loads(base64.b64decode(vj["content"]).decode("utf-8")).get("version", 0))
@@ -374,6 +477,8 @@ def check_and_update(log=print):
             else:
                 log(f"Updates held at v{pin.get('max')} after a rollback (GitHub v{gver}) - release them from the "
                     "dashboard.")
+            return False
+        if sha and gver > cur and not canary_ok(gver, log):
             return False
         if sha and gver > cur:
             log(f"Installing update v{gver} from GitHub ...")
