@@ -251,6 +251,14 @@ def last_warning():
 
 
 # ---------------------------------------------------------------- recording
+def _sid():
+    try:
+        import server_config
+        return server_config.server_id()
+    except Exception:
+        return "?"
+
+
 def record(kind, msg, task=None, screen=None, shot=True, detail=None):
     """kind: error (exception) | fail (task returned False) | stuck | warn.  Returns the incident key."""
     lesson = lesson_for(msg) if kind in ("error", "fail") else None
@@ -294,6 +302,14 @@ def record(kind, msg, task=None, screen=None, shot=True, detail=None):
         + (f" - known: {lesson['id']}" if lesson else ""))
     if want_shot:
         threading.Thread(target=_shoot, args=(key,), daemon=True).start()
+    if not new and kind in ("error", "fail", "stuck") and inc.get("status") != "ignored" and not lesson:
+        try:                                                 # v409: the same fault again -> e-mail to the owner
+            import mailer
+            mailer.alert(key, f"{ {'error': 'خطأ', 'fail': 'فشل مهمة', 'stuck': 'تعليق'}[kind]} متكرر x{inc['count']}: {task}",
+                         f"السيرفر: {_sid()}\nالمهمة: {task}\nالنوع: {kind}\nعدد المرات: {inc['count']}\n"
+                         f"الرسالة: {str(msg)[:300]}\nالمفتاح: {key}\n\nآخر أسطر السجل:\n" + "\n".join(inc.get("log") or []))
+        except Exception:
+            pass
     if (new or reopened) and kind in ("error", "fail", "stuck") and inc.get("status") != "ignored":
         try:
             import alerts

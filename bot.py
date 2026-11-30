@@ -57,6 +57,7 @@ def conduct_watch(g, sleep, notify_below=100, stop_below=80, **_opts):
                     "from a reading that is not certain; it is read again next time")
                 return True
         smart.conduct_trend(v)
+        smart.stat_set("conduct", v)                         # v409: the daily report shows the day's last score
     except Exception as e:
         log(f"  conduct_watch: trend not saved ({e!r})")
     if v <= lim:
@@ -2254,6 +2255,12 @@ def one_round(settings):
                         brain.record("fail", brain.last_warning() or f"{name} returned False", task=name)
                     except Exception:
                         pass
+                try:                                         # v409: daily report - tasks done / failed (and which)
+                    smart.stat("tasks_fail" if ok is False else "tasks_ok")
+                    if ok is False:
+                        smart.stat("fail_" + name)
+                except Exception:
+                    pass
                 if ok is False:                              # v396: 3 failures in a row -> a rest that doubles
                     rest = backoff_fail("task:" + name)
                     if rest:

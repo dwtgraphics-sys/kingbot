@@ -2196,6 +2196,17 @@ def _day_summary(day, rec):
             f" | برابرة: {int(rec.get('barb', 0))} · حصون: {int(rec.get('rally', 0))} + انضمام {int(rec.get('rally_join', 0))}")
 
 
+def stat_set(key, value):
+    """v409: today's value of a key that is not a counter (the last Conduct score) - for the daily report."""
+    try:
+        d = _stats_load()
+        day = _today()
+        d.setdefault("days", {}).setdefault(day, {k: 0 for k in STAT_KEYS})[key] = value
+        _stats_save(d)
+    except Exception:
+        pass
+
+
 def stat(key, n=1, d=None):
     """Add n to today's counter (UTC game day). Sends yesterday's summary when a new day starts."""
     own = d is None

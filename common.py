@@ -204,6 +204,11 @@ def perf_snapshot(reset=False):
         if "bot_cpu" in PERF:
             out["bot_cpu"] = PERF["bot_cpu"]
         out["vision"] = vision_snapshot()
+        try:
+            import mailer
+            out["mail"] = mailer.snapshot()
+        except Exception:
+            pass
         out["guard"] = guard_snapshot()
         out["resting"] = backoff_snapshot()
     except Exception:
