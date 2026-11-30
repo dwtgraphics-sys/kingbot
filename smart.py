@@ -5978,6 +5978,7 @@ def sign_out(g, sleep, reason="dashboard"):
                 return ((x1 + x2) / 2 / w, (y1 + y2) / 2 / h, t)
         return None
 
+    log("    sign_out: texts on the first page: " + " | ".join(t.strip() for *_xy, t in _ocr_boxes(img, "signout_ocr.png", 1.6))[:500])
     hit = find(("sign out", "log out", "logout", "signout", "switch account"), img)
     if not hit:                                           # v259: the Account/Characters page has an "Account" button first
         acc = None
@@ -5991,6 +5992,13 @@ def sign_out(g, sleep, reason="dashboard"):
         hit = find(("sign out", "log out", "logout", "signout", "switch account"), img)
     if not hit:
         log("  ! sign_out: no Sign out / Switch account button on the Account page - nothing done")
+        try:                                              # v407: say what WAS on the page, with its picture
+            seen = [t.strip() for *_xy, t in _ocr_boxes(img, "signout_acc.png", 1.6) if t.strip()]
+            log("    sign_out: texts on this page: " + " | ".join(seen[:30])[:600])
+            import brain
+            brain.record("warn", "sign_out: no Sign out / Switch account button on the Account page", task="sign_out", shot=True)
+        except Exception as e:
+            log(f"    sign_out: page report failed ({e!r})")
         _close_settings(g); sleep(1)
         recover_screen(g)
         return "failed: button not found (pictures claude_out/signout_1_account.png, signout_1b_account.png)"
