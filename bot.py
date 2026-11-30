@@ -1271,6 +1271,24 @@ def action_if_asked():
         pass
     do = req.get("do")
     kb_guard.command("action", req["id"], do, "received")
+    try:                                                     # v427: an old order (lost settings, other server) is never run
+        import datetime as _dt
+        _s = str(req.get("id"))[:14]
+        if len(_s) == 14 and _s.isdigit():
+            _age = (_dt.datetime.utcnow() - _dt.datetime.strptime(_s, "%Y%m%d%H%M%S")).total_seconds()
+            if _age > 1800:
+                log(f"old dashboard action {do} ({int(_age // 60)} min) ignored")
+                kb_guard.command("action", req["id"], do, "failed", "old order, ignored")
+                return
+        _sid = str(req.get("sid") or "")
+        if _sid:
+            import server_config
+            if _sid != server_config.server_id():
+                log(f"dashboard action {do} for {_sid} ignored (this is {server_config.server_id()})")
+                kb_guard.command("action", req["id"], do, "failed", "other server")
+                return
+    except Exception as e:
+        log(f"action age check: {e}")
     if do in ("game_login_email", "game_login_code"):        # v262 LOGIN-01: no game window needed, never log the data
         log(f"Dashboard action: {do}")
         kb_guard.command("action", req["id"], do, "running", "")

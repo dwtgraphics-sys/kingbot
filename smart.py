@@ -5872,6 +5872,8 @@ SMART["mails"] = read_mail          # v148: the dashboard sends the task named "
 def _ocr_find(img, words, area=None, avoid=("delete", "unbind", "remove", "erase")):
     """v408: (x, y, text) of the first text containing one of `words` (relative to the whole picture), or None.
     area = (x0, y0, x1, y1) as fractions to read only part of the picture."""
+    if img is None or getattr(img, "size", 0) == 0:          # v427: an empty screenshot (game window missing)
+        return None
     h, w = img.shape[:2]
     x0, y0, x1, y1 = area or (0, 0, 1, 1)
     sub = img[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
@@ -6223,6 +6225,13 @@ def sign_out(g, sleep, reason="dashboard"):
     picture in claude_out/signout_*.png. Afterwards the bot stays idle (signed_out.json) until someone logs in
     again - it never logs back in by itself."""
     import json as _j, time as _t
+    try:                                                     # v427: no game picture -> stop, nothing is pressed
+        _probe = g.screenshot()
+    except Exception:
+        _probe = None
+    if _probe is None or getattr(_probe, "size", 0) == 0:
+        log("sign out: the game picture is empty - nothing pressed")
+        return "failed: no game picture"
     img = _open_characters(g, sleep)                        # governor -> Settings -> Account
     _barb_shot(g, "signout_1_account.png")
     h, w = img.shape[:2]
