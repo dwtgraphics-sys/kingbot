@@ -321,10 +321,10 @@ def read_troops(g, sleep, expected=None):
                 if key in seen:
                     continue
                 # v436: the same army seen again after scrolling, with one field read differently
-                same = lambda o: o.get("units") == a["units"] and (
-                    o.get("x") is None or a.get("x") is None or (o.get("x"), o.get("y")) == (a.get("x"), a.get("y"))
-                    or (a.get("commanders") and o.get("commanders") == a.get("commanders")))     # v438
-                if a.get("units") and any(same(o) for o in out):
+                same = lambda o: (a.get("commanders") and o.get("commanders") == a.get("commanders")) or (   # v439: a
+                    a.get("units") and o.get("units") == a["units"] and (                 # commander leads one army only
+                        o.get("x") is None or a.get("x") is None or (o.get("x"), o.get("y")) == (a.get("x"), a.get("y"))))
+                if any(same(o) for o in out):
                     for o in out:
                         if same(o):
                             for k2, v2 in a.items():
