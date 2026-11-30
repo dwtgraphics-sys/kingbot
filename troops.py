@@ -170,7 +170,7 @@ def _rows(img, top_y):
                 import bar_digits
                 ba = (lo + hi) / 2 - 0.001 * h if by_btn else next((y for y in btn_rows if lo <= y < hi), None)
                 if ba is not None:
-                    xy = bar_digits.read_xy(img[int(ba + 0.026 * h):int(ba + 0.060 * h), int(0.25 * w):int(0.34 * w)])
+                    xy = bar_digits.read_xy_any(img[int(ba + 0.026 * h):int(ba + 0.060 * h), int(0.25 * w):int(0.34 * w)])
                     if xy:
                         a["x"], a["y"] = xy
                         a["coords"] = {"x": xy[0], "y": xy[1]}
@@ -199,7 +199,10 @@ def _rows(img, top_y):
                         cv2.imwrite(os.path.join(d, f"m_{int(_time.time())}_{by}.png"), bar)
                 except Exception:
                     pass
-                rd = bar_digits.read_seconds(bar)
+                rd = bar_digits.read_seconds(bar, 170, False)
+                if not (rd and rd[2] >= 0.62):       # v436: "Marching to Gather 00:00:53" is dim grey text without a bar
+                    alt = [r for r in (bar_digits.read_seconds(bar, t, False) for t in (140, 100)) if r and r[2] >= 0.70]
+                    rd = max(alt, key=lambda r: r[2]) if alt else None
                 if rd and rd[2] >= 0.62:
                     a["timer_raw"], a["timer_seconds"] = rd[1], int(rd[0])
                     try:                             # a green filled part = the gathering bar
@@ -226,13 +229,15 @@ def _rows(img, top_y):
         if units is not None:
             a["units"] = a["troops"] = units
         low = flat.lower()
-        names = []
-        for b in sorted(rb, key=lambda b: (round(b[1] / (0.03 * h)), b[0])):     # v435: same line -> left one first (primary)
+        names, _pos = [], {}
+        for b in sorted(rb, key=lambda b: b[0]):     # v436: both names stand on one line - the left one is the primary
             bl = b[4].lower().replace(" ", "")
             for cn in smart.COMMANDER_NAMES:
                 k = cn.lower().replace(" ", "")
                 if len(k) > 3 and k in bl and cn not in names and not any(cn != o and k in o.lower().replace(" ", "") for o in names):
                     names.append(cn)
+                    _pos[cn] = (b[0], bl.find(k))
+        names.sort(key=lambda n: _pos[n])
         names = [n for n in names if not any(n != o and n.lower() in o.lower() for o in names)]
         if names:
             a["commanders"] = names[:2]
@@ -309,6 +314,15 @@ def read_troops(g, sleep, expected=None):
             for a in rows:
                 key = (a.get("x"), a.get("y"), a.get("units"), tuple(a.get("commanders") or ()))
                 if key in seen:
+                    continue
+                # v436: the same army seen again after scrolling, with one field read differently
+                if a.get("units") and any(o.get("units") == a["units"] and (o.get("x") is None or a.get("x") is None
+                                          or (o.get("x"), o.get("y")) == (a.get("x"), a.get("y"))) for o in out):
+                    for o in out:
+                        if o.get("units") == a["units"]:
+                            for k2, v2 in a.items():
+                                if o.get(k2) in (None, "", []) and v2 not in (None, "", []):
+                                    o[k2] = v2
                     continue
                 seen.add(key)
                 out.append(a)

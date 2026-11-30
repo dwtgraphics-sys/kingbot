@@ -374,7 +374,7 @@ def ocr_panel(img):
     crop = img[:, :x1]
     scale = max(2.0, min(4.0, 560.0 / max(1, x1)))
     boxes = smart._ocr_boxes(crop, "qm_ocr.png", scale)
-    lines = [((by1 + by2) / 2.0, bx1, t) for bx1, by1, bx2, by2, t in boxes]
+    lines = [((by1 + by2) / 2.0, bx1, _own_small(crop, w, bx1, by1, bx2, by2, t)) for bx1, by1, bx2, by2, t in boxes]
     try:
         bl = _read_bars(crop, w)
         try:
@@ -393,6 +393,42 @@ def ocr_panel(img):
     except Exception as e:
         log(f"    (queue done-bars read failed: {e!r})")
     return lines
+
+
+def _own_small(crop, full_w, bx1, by1, bx2, by2, t):
+    """v436: the small dark texts the OCR leaves empty - "Next Chance In 00:29:25" (alliance donations) and
+    "Producible: 5/5" (materials) - read by the bot's own digit reader from the space right of the words."""
+    try:
+        low = re.sub(r"\s+", " ", t.strip().lower())
+        nxt = re.fullmatch(r"next chance in\W*", low)
+        pro = re.fullmatch(r"producible\W*", low)
+        if not (nxt or pro):
+            return t
+        import cv2, bar_digits
+        y0, y1 = max(0, int(by1) - 3), min(crop.shape[0], int(by2) + 4)
+        xa = int(bx2) + 1
+        xb = min(crop.shape[1], xa + int((0.075 if nxt else 0.04) * full_w))
+        c = crop[y0:y1, xa:xb]
+        if c.size == 0 or c.shape[1] < 8:
+            return t
+        d = 255 - c.min(axis=2)                      # dark (and green) text -> bright, light panel -> dark
+        c3 = cv2.merge([d, d, d])
+        if nxt:
+            got = [r for r in (bar_digits.read_seconds(c3, th, False) for th in (150, 170, 130)) if r and r[2] >= 0.70]
+            if got:
+                r = max(got, key=lambda r: r[2])
+                return t.rstrip() + " " + r[1]
+        else:
+            r = bar_digits.read_text(c3, 0.60)
+            if r:
+                v = r[0]
+                if "/" not in v and len(v) == 2:     # the bold slash sticks out too little: "55" = 5/5
+                    v = v[0] + "/" + v[1]
+                if re.fullmatch(r"\d{1,2}/\d{1,2}", v) and int(v.split("/")[0]) <= int(v.split("/")[1]) <= 20:
+                    return t.rstrip().rstrip(":") + ": " + v
+    except Exception:
+        pass
+    return t
 
 
 def _find_done_bars(crop):
@@ -487,7 +523,18 @@ def _read_bars(crop, full_w):
         try:                                         # v429: the bot's own digit reader first (game font samples) -
             import bar_digits, os, time as _tm       # Windows OCR read only 2 of 30 of these tiny timers
             rd = bar_digits.read_seconds(crop[y0:y1, x0:x_end])
-            if rd and rd[2] >= 0.80:
+            if not (rd and rd[2] >= 0.70):           # v436: what the reader could not take is kept, to see why
+                try:
+                    d2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_out", "bars_fail")
+                    os.makedirs(d2, exist_ok=True)
+                    if len(os.listdir(d2)) < 60:
+                        cv2.imwrite(os.path.join(d2, f"bar_{int(_tm.time())}_{y0}.png"), crop[y0:y1, x0:x_end])
+                    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_out", "qm_bars.txt"),
+                              "a", encoding="utf-8") as f:
+                        f.write(f"{_tm.strftime('%H:%M:%S')} own reader failed at y={y0}: {rd!r}\n")
+                except Exception:
+                    pass
+            if rd and rd[2] >= 0.70:
                 out.append((float((y0 + y1) / 2), float(x0), "Training " + rd[1]))
                 try:
                     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_out", "qm_bars.txt"),

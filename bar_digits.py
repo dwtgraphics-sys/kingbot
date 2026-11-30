@@ -19,11 +19,11 @@ def _load():
     return _DATA["X"], _DATA["y"]
 
 
-def _prep(bar):
+def _prep(bar, thr=170):
     import cv2
     big = cv2.resize(bar, (bar.shape[1] * S, bar.shape[0] * S), interpolation=cv2.INTER_CUBIC)
     mn = big.min(axis=2)
-    m = (mn > 170).astype(np.uint8)
+    m = (mn > thr).astype(np.uint8)
     n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
     H, W = m.shape
     for i in range(1, n):                       # the light panel around the bar touches the edge - text never does
@@ -136,10 +136,11 @@ def _days(m, gray, hh_left):
         return 0
 
 
-def read_seconds(bar):
-    """bar: BGR picture of one timer bar at the game's own size. -> (seconds, text, worst_score) or None."""
+def read_seconds(bar, thr=170, days=True):
+    """bar: BGR picture of one timer bar at the game's own size. -> (seconds, text, worst_score) or None.
+    v436: thr = brightness of the text (dim grey timers need a lower one); days=False for timers that never show days."""
     try:
-        m, gray = _prep(bar)
+        m, gray = _prep(bar, thr)
         cs = _colons(m)
         strict, loose = cs
         pairs = [(a, b) for a in strict for b in strict if 36 <= b - a <= 64]
@@ -163,7 +164,7 @@ def read_seconds(bar):
         hh, mm, ss = int(t[:2]), int(t[2:4]), int(t[4:])
         if mm > 59 or ss > 59 or hh > 23 and False:
             return None
-        days = _days(m, gray, c1 - d + 2)
+        days = _days(m, gray, c1 - d + 2) if days else 0
         return days * 86400 + hh * 3600 + mm * 60 + ss, (f"{days} d " if days else "") + f"{t[:2]}:{t[2:4]}:{t[4:]}", worst
     except Exception:
         return None
@@ -204,7 +205,7 @@ def read_text(crop, min_score=0.70):
         return None
 
 
-def read_xy(crop, min_score=0.60):
+def read_xy(crop, min_score=0.60, thr=None):
     """v435: the small grey map coordinates 'X:89 Y:87' under an army's target -> (89, 87) or None.
     The text is too dim for the fixed threshold, so Otsu splits it from the panel; digits are the tall marks
     after each colon (the tall mark right before the second colon is the letter Y)."""
@@ -213,7 +214,9 @@ def read_xy(crop, min_score=0.60):
         big = cv2.resize(crop, (crop.shape[1] * S, crop.shape[0] * S), interpolation=cv2.INTER_CUBIC)
         mn = big.min(axis=2)
         t, _ = cv2.threshold(mn, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        m = (mn > t).astype(np.uint8)
+        for th in ((t,) if thr is None else (thr,)):
+            pass
+        m = (mn > th).astype(np.uint8)
         n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
         H, W = m.shape
         cs = [(int(st[i][0]), int(st[i][1]), int(st[i][2]), int(st[i][3]), i) for i in range(1, n)
@@ -256,3 +259,12 @@ def read_xy(crop, min_score=0.60):
         return vals[0], vals[1]
     except Exception:
         return None
+
+
+def read_xy_any(crop):
+    """v436: read_xy with Otsu first, then fixed thresholds (coordinates drawn over a light picture)."""
+    for th in (None, 200, 180, 160, 220):
+        r = read_xy(crop, thr=th)
+        if r:
+            return r
+    return None
