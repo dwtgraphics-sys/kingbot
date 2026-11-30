@@ -6154,9 +6154,20 @@ def sign_out(g, sleep, reason="dashboard"):
                 return True
             _cm.user32.EnumWindows(_ct.WINFUNCTYPE(_ct.c_bool, _wt.HWND, _wt.LPARAM)(_cb), 0)
             log("    sign_out: windows after Account: " + " ; ".join(seen[:12]))
-            import brain
-            brain.record("warn", "sign_out: the screen right after pressing Account", task="sign_out_account", shot=True)
-            sleep(3)
+            for _i in range(5):                           # v419: the account centre can take a while to load
+                sleep(2)
+                img = g.screenshot()
+                hit = find(("sign out", "log out", "logout", "signout", "switch account"), img)
+                if hit:
+                    break
+            if not hit:
+                seen = []
+                _cm.user32.EnumWindows(_ct.WINFUNCTYPE(_ct.c_bool, _wt.HWND, _wt.LPARAM)(_cb), 0)
+                log("    sign_out: windows 10 s after Account: " + " ; ".join(seen[:12]))
+                log("    sign_out: texts 10 s after Account: " + " | ".join(t.strip() for *_xy, t in _ocr_boxes(img, "signout_10s.png", 1.6))[:500])
+                import brain
+                brain.record("warn", "sign_out: the screen 10 s after pressing Account", task="sign_out_account10", shot=True)
+                sleep(3)
         except Exception as e:
             log(f"    sign_out: window list failed ({e!r})")
         hit = find(("sign out", "log out", "logout", "signout", "switch account"), img)
