@@ -2197,7 +2197,7 @@ def _day_summary(day, rec):
 
 
 def stat_set(key, value):
-    """v409: today's value of a key that is not a counter (the last Conduct score) - for the daily report."""
+    """v410: today's value of a key that is not a counter (the last Conduct score) - for the daily report."""
     try:
         d = _stats_load()
         day = _today()

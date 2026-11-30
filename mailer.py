@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""v409: e-mail alerts - standard library only (smtplib).
+"""v410: e-mail alerts - standard library only (smtplib).
 
 When the same fault comes back (2nd time and later) the owner gets an e-mail at ALERT_EMAIL. Sent through the
 Gmail account in local_config.json on the server:

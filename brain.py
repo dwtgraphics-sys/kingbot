@@ -303,7 +303,7 @@ def record(kind, msg, task=None, screen=None, shot=True, detail=None):
     if want_shot:
         threading.Thread(target=_shoot, args=(key,), daemon=True).start()
     if not new and kind in ("error", "fail", "stuck") and inc.get("status") != "ignored" and not lesson:
-        try:                                                 # v409: the same fault again -> e-mail to the owner
+        try:                                                 # v410: the same fault again -> e-mail to the owner
             import mailer
             mailer.alert(key, f"{ {'error': 'خطأ', 'fail': 'فشل مهمة', 'stuck': 'تعليق'}[kind]} متكرر x{inc['count']}: {task}",
                          f"السيرفر: {_sid()}\nالمهمة: {task}\nالنوع: {kind}\nعدد المرات: {inc['count']}\n"
