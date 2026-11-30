@@ -202,3 +202,57 @@ def read_text(crop, min_score=0.70):
         return (out, worst) if out and worst >= min_score else None
     except Exception:
         return None
+
+
+def read_xy(crop, min_score=0.60):
+    """v435: the small grey map coordinates 'X:89 Y:87' under an army's target -> (89, 87) or None.
+    The text is too dim for the fixed threshold, so Otsu splits it from the panel; digits are the tall marks
+    after each colon (the tall mark right before the second colon is the letter Y)."""
+    try:
+        import cv2
+        big = cv2.resize(crop, (crop.shape[1] * S, crop.shape[0] * S), interpolation=cv2.INTER_CUBIC)
+        mn = big.min(axis=2)
+        t, _ = cv2.threshold(mn, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        m = (mn > t).astype(np.uint8)
+        n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+        H, W = m.shape
+        cs = [(int(st[i][0]), int(st[i][1]), int(st[i][2]), int(st[i][3]), i) for i in range(1, n)
+              if st[i][4] >= 8 and st[i][0] > 0 and st[i][1] > 0 and st[i][0] + st[i][2] < W and st[i][1] + st[i][3] < H
+              and st[i][2] < 0.4 * W]
+        if not cs:
+            return None
+        hmax = max(c[3] for c in cs)
+        tall = sorted(c for c in cs if c[3] >= 0.7 * hmax)
+        dots = sorted(c for c in cs if c[3] <= 0.4 * hmax and c[2] <= 0.4 * hmax)
+        cols = []
+        for a in dots:
+            for b in dots:
+                if b[1] > a[1] + a[3] and abs((a[0] + a[2] / 2) - (b[0] + b[2] / 2)) <= 5:
+                    cx = (a[0] + a[2] / 2 + b[0] + b[2] / 2) / 2
+                    if not cols or cx - cols[-1] > 12:
+                        cols.append(cx)
+        if len(cols) != 2:
+            return None
+        before2 = [c for c in tall if c[0] + c[2] <= cols[1]]
+        if not before2:
+            return None
+        ylet = before2[-1]
+        gx = [c for c in tall if cols[0] < c[0] and c[0] + c[2] <= ylet[0]]
+        gy = [c for c in tall if c[0] > cols[1]]
+        if not (1 <= len(gx) <= 4 and 1 <= len(gy) <= 4):
+            return None
+        vals = []
+        for grp in (gx, gy):
+            sdig = ""
+            for x, y, w, h, i in grp:
+                g = _glyph((lab[:, x:x + w] == i).astype(np.uint8), mn[:, x:x + w].astype(np.float32))
+                if g is None:
+                    return None
+                d, sc = _classify(g)
+                if sc < min_score:
+                    return None
+                sdig += d
+            vals.append(int(sdig))
+        return vals[0], vals[1]
+    except Exception:
+        return None

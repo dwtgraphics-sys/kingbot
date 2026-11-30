@@ -165,6 +165,17 @@ def _rows(img, top_y):
         if m:
             a["x"], a["y"] = int(m.group(1)), int(m.group(2))
             a["coords"] = {"x": a["x"], "y": a["y"]}
+        if "x" not in a:                             # v435: the OCR missed the coordinates - the bot's own reader
+            try:
+                import bar_digits
+                ba = (lo + hi) / 2 - 0.001 * h if by_btn else next((y for y in btn_rows if lo <= y < hi), None)
+                if ba is not None:
+                    xy = bar_digits.read_xy(img[int(ba + 0.026 * h):int(ba + 0.060 * h), int(0.25 * w):int(0.34 * w)])
+                    if xy:
+                        a["x"], a["y"] = xy
+                        a["coords"] = {"x": xy[0], "y": xy[1]}
+            except Exception:
+                pass
         m = TIMER.search(txt)
         if m:
             a["timer_raw"] = m.group(0).strip()
@@ -216,7 +227,7 @@ def _rows(img, top_y):
             a["units"] = a["troops"] = units
         low = flat.lower()
         names = []
-        for b in sorted(rb, key=lambda b: (b[1], b[0])):
+        for b in sorted(rb, key=lambda b: (round(b[1] / (0.03 * h)), b[0])):     # v435: same line -> left one first (primary)
             bl = b[4].lower().replace(" ", "")
             for cn in smart.COMMANDER_NAMES:
                 k = cn.lower().replace(" ", "")
@@ -305,7 +316,7 @@ def read_troops(g, sleep, expected=None):
             if not new or (expected and len(out) >= expected) or len(rows) < 3:
                 break
             h, w = img.shape[:2]
-            smart._drag(g, 0.5, 0.80, 0.5, 0.40)               # scroll the list
+            smart._drag(g, 0.5, 0.68, 0.5, 0.40)               # scroll the list (v435: 0.80 was below the window - nothing moved)
             sleep(1.5)
             img = g.screenshot()
     finally:
