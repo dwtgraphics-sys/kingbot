@@ -99,6 +99,9 @@ def _is_open(g, sleep):
     return None, None
 
 
+LAST_BTN = []
+
+
 def _recall_ys(img, y0, y1):
     """v433: centre y of every yellow recall button (right end of each row of the Troops list)."""
     try:
@@ -143,6 +146,7 @@ def _rows(img, top_y):
     # v433: the OCR often reads the coordinates of one row only (4 armies out, 1 listed).  Every row has the yellow
     # recall button at its right end - when more buttons than read coordinates are seen, the buttons set the rows.
     btn_rows = _recall_ys(img, Y0, Y1)
+    LAST_BTN[:] = btn_rows
     by_btn = len(btn_rows) > len(merged)
     if by_btn:
         merged = btn_rows
@@ -330,7 +334,10 @@ def read_troops(g, sleep, expected=None):
             if not new or (expected and len(out) >= expected) or len(rows) < 3:
                 break
             h, w = img.shape[:2]
-            smart._drag(g, 0.5, 0.68, 0.5, 0.40)               # scroll the list (v435: 0.80 was below the window - nothing moved)
+            # v437: the drag began on a row's "i" icon and opened that army's details. It now begins on the
+            # empty end of the last row's name line (right of the names, left of the recall button).
+            sy = ((LAST_BTN[-1] - 0.042 * h) / h) if LAST_BTN else 0.66
+            smart._drag(g, 0.69, sy, 0.69, max(0.30, sy - 0.28))
             sleep(1.5)
             img = g.screenshot()
     finally:

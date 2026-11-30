@@ -46,6 +46,7 @@ TROOP_UNITS = {
 UNIT_BUILDING = {"infantry": "barracks", "archer": "archery", "cavalry": "stable", "siege": "siege"}
 DONE_WORDS = ("completed", "complete", "collect", "finished", "ready", "healed")
 LAST = {"qm": None}
+PENDING = {}         # v437: a changed time waiting for a second read
 TIMERS = {}          # v352: "train:infantry" -> end time (epoch). Read once, then counted down until it ends.
 
 
@@ -69,8 +70,21 @@ def apply_timers(qm):
         end = TIMERS.get(k)
         if r.get("state") == "busy" and r.get("left"):
             new_end = qm.get("at", now) + r["left"]
-            if not end or end <= now or abs(new_end - end) > max(600, 0.15 * r["left"]):
+            if not end or end <= now:
                 TIMERS[k] = end = round(new_end)            # a new job (or none saved yet) - save it once
+                PENDING.pop(k, None)
+            elif abs(new_end - end) > max(600, 0.15 * r["left"]):
+                # v437: one misread digit (03:21 read as 01:21) moved a running timer by two hours. A running
+                # timer now moves only when two reads in a row agree on the new time.
+                p = PENDING.get(k)
+                if p and abs(p - new_end) <= 600:
+                    TIMERS[k] = end = round(new_end)
+                    PENDING.pop(k, None)
+                else:
+                    PENDING[k] = round(new_end)
+                    log(f"    queue timer {k}: read {int(r['left'])}s but {int(end - now)}s were saved - kept until read again")
+            else:
+                PENDING.pop(k, None)
         elif r.get("state") in ("idle", "done"):
             TIMERS.pop(k, None); end = None
         elif end and end > now:                          # time not read this time - keep the saved timer
@@ -125,6 +139,7 @@ def next_due(qm, sections=("train",)):
 def reset_timers():
     """A character switch: the saved timers belong to the old city."""
     TIMERS.clear()
+    PENDING.clear()
     LAST["qm"] = None
 
 
@@ -523,7 +538,7 @@ def _read_bars(crop, full_w):
         try:                                         # v429: the bot's own digit reader first (game font samples) -
             import bar_digits, os, time as _tm       # Windows OCR read only 2 of 30 of these tiny timers
             rd = bar_digits.read_seconds(crop[y0:y1, x0:x_end])
-            if not (rd and rd[2] >= 0.70):           # v436: what the reader could not take is kept, to see why
+            if not (rd and rd[2] >= 0.85):           # v436: what the reader could not take is kept, to see why
                 try:
                     d2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_out", "bars_fail")
                     os.makedirs(d2, exist_ok=True)
