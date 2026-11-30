@@ -5815,14 +5815,26 @@ def _open_characters(g, sleep):
             pass
         return img
     hit = _ocr_find(img, ("characters", "character management", "account"))
-    if hit:
-        log(f"  settings: '{hit[2].strip()}' found by its word")
-        g.click_rel(hit[0], hit[1])
+    if hit:                                                  # v415: the word is the label UNDER the icon - press
+        log(f"  settings: '{hit[2].strip()}' found by its word at {hit[0]:.3f},{hit[1]:.3f} - pressing its icon")
+        g.click_rel(hit[0], max(0.05, hit[1] - 0.07))        # the icon above it (a press on the label did nothing)
     else:
         log("  settings: 'Characters' / 'Account' was not read - using its usual spot")
         g.click_rel(0.150, 0.624)
     sleep(3)
-    return g.screenshot()
+    img2 = g.screenshot()
+    if _ocr_find(img2, ("graphics", "notifications", "customization")) and hit:
+        log("  settings: still the Settings page - pressing the label itself")
+        g.click_rel(hit[0], hit[1]); sleep(3)
+        img2 = g.screenshot()
+        if _ocr_find(img2, ("graphics", "notifications", "customization")):
+            try:
+                import brain
+                brain.record("warn", "settings: the Account / Characters page did not open", task="open_characters", shot=True)
+                sleep(3)
+            except Exception:
+                pass
+    return img2
 
 
 def _char_cards(img):
