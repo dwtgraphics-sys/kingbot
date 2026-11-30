@@ -432,6 +432,7 @@ def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, t
                     else:
                         press_key("f"); sleep(3)
                     ok_panel = _open_search_and_pick(g, sleep, "icon_" + kind)
+                    t_search = time.time()                   # v414: the 30 s search limit starts after the retry
             except Exception as e:
                 log(f"    (gather retry failed: {e!r})")
         if not ok_panel:
