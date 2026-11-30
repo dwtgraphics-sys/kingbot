@@ -6974,13 +6974,24 @@ def _ap_own(img):
         import bar_digits
         crop = _ap_bar_crop(img)
         if crop is None or not crop.size:
+            log("    action points: green bar not found on the profile")
             return None
-        r = bar_digits.read_text(crop, 0.72)
+        try:
+            import cv2
+            cv2.imwrite(os.path.join(BASE, "claude_out", "ap_crop.png"), crop)
+        except Exception:
+            pass
+        r = bar_digits.read_text(crop, 0.55)
         if not r or "/" not in r[0]:
+            log(f"    action points: own reader got {r!r}")
             return None
         cur, mx = (int(x) for x in r[0].split("/")[:2])
-        return (cur, mx) if 500 <= mx <= 5000 and 0 <= cur <= mx else None
-    except Exception:
+        ok = 500 <= mx <= 5000 and mx % 50 == 0 and 0 <= cur <= mx
+        if not ok:
+            log(f"    action points: own reader got {r[0]} (score {r[1]:.2f}) - not plausible")
+        return (cur, mx) if ok else None
+    except Exception as e:
+        log(f"    (action points own reader failed: {e!r})")
         return None
 
 

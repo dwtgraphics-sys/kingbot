@@ -140,6 +140,9 @@ def _rows(img, top_y):
         try:                                         # v430: the bot's own digit reader on the row's bar ("Gathering
             import bar_digits, os                    # 00:45:11") - the OCR text often has no usable timer
             sb = next((b for b in rb if re.search(r"gather|return|march|prepar|rally|moving|battl|occup", b[4], re.I)), None)
+            ub = next((b for b in rb if re.search(r"units?", b[4], re.I)), None)
+            if sb is None and ub is not None:        # the status word was not read: the bar sits just under "Units"
+                sb = (ub[0], ub[1] + 0.031 * h, ub[2], ub[3] + 0.031 * h, "")
             if sb is not None:
                 by = int((sb[1] + sb[3]) / 2)
                 bar = img[max(0, by - 8):by + 8, int(0.41 * w):int(0.665 * w)]
@@ -153,6 +156,12 @@ def _rows(img, top_y):
                 rd = bar_digits.read_seconds(bar)
                 if rd and rd[2] >= 0.62:
                     a["timer_raw"], a["timer_seconds"] = rd[1], int(rd[0])
+                    try:                             # a green filled part = the gathering bar
+                        hsv = cv2.cvtColor(bar, cv2.COLOR_BGR2HSV)
+                        if cv2.inRange(hsv, (40, 120, 110), (80, 255, 255)).mean() / 255 > 0.04 and not re.search(STATUS[0][0], txt.lower()):
+                            a["_bar_gather"] = True
+                    except Exception:
+                        pass
         except Exception:
             pass
         units = None
@@ -184,7 +193,8 @@ def _rows(img, top_y):
             a["primary_commander"] = names[0]
             a["secondary_commander"] = names[1] if len(names) > 1 else ""
         st = next((s for s in STATUS if re.search(s[0], low)), None)
-        a["status"] = st[1] if st else "march"
+        a["status"] = st[1] if st else ("gather" if a.pop("_bar_gather", False) else "march")
+        a.pop("_bar_gather", None)
         if st and st[2]:
             a["mission"] = st[2]
         stl = next((b[4] for b in rb if re.search(r"gather|camp|await|garrison|prepar|rally|return|attack|occup|march|moving", b[4], re.I)), "")
