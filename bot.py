@@ -2002,8 +2002,10 @@ ROUND_SIG = [None]
 def _tasks_sig(d):
     """The dashboard's activities list as one text (to see a change in the middle of a round)."""
     try:
-        import json
-        return json.dumps((d or {}).get("tasks") or [], sort_keys=True, ensure_ascii=False)
+        # v413: only a real save from the dashboard counts ("sent_at" changes with every save). The task list
+        # itself is also changed by the bot (automation rules, inserted tasks), which restarted the round after
+        # nearly every task on 30 Nov - rallies, gathering and gems were never reached.
+        return str((d or {}).get("sent_at") or "")
     except Exception:
         return None
 
