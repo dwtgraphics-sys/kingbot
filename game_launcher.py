@@ -182,6 +182,14 @@ def ensure_game_running(sleep):
             "Put the full path of the game's shortcut or .exe in game_path.txt")
         return False
     log(f"Game is closed. Starting it: {os.path.basename(path)}")
+    try:                                    # v405: a game process left without a window blocked every new start
+        for exe in ("MASS.exe", "launcher.exe", "UnityCrashHandler64.exe"):       # ("Fatal error: Another instance is
+            r = subprocess.run(["taskkill", "/F", "/IM", exe], capture_output=True, timeout=30)   # already running", 30 Nov)
+            if r.returncode == 0:
+                log(f"  a leftover {exe} without a game window was closed first")
+        sleep(4)
+    except Exception:
+        pass
     try:
         # start it from a separate process so a stuck prompt can never freeze Kingbot
         # RunAsInvoker: start the game WITHOUT administrator rights, so Windows lets
