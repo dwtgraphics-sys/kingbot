@@ -871,7 +871,7 @@ def run(g, sleep, train=True, heal=True, build=True, research=True, donate=True,
             got = collect_trained(g, sleep)
         except Exception as e:
             log(f"    (collect trained troops failed: {e!r})")
-    if got or not qm or time.time() - qm.get("at", 0) > 120:      # the round start just read it - no second scan
+    if got or not qm or qm.get("cached") or time.time() - qm.get("at", 0) > 120:   # the round start just read it - no second scan (v441: a "cached" one was read for training only)
         secs_on = tuple(k for k, on in (("train", train), ("research", research), ("build", build), ("heal", heal)) if on)
         qm = scan(g, sleep, force=bool(got), sections=secs_on)   # (v352: returns the saved timers while all are busy)
     if qm is None:

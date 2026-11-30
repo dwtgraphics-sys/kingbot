@@ -5672,6 +5672,32 @@ def research(g, sleep, focus="balanced", speedups=False, use_bag=False):
             cv2.imwrite(os.path.join(BASE, "claude_out", "res_window.png"), g.screenshot())
     except Exception as e:
         log(f"    ! research: glowing button: {e!r}")
+    # v441: the Queue row + its glowing button open the game's own suggested technology ("Writing, Level 4 -> 5")
+    # with the blue RESEARCH button. The bot used to tap the tree tabs on top of this window and found nothing.
+    # Only the blue button is ever pressed - the orange INSTANT one costs gems.
+    try:
+        img0 = g.screenshot()
+        h0, w0 = img0.shape[:2]
+        ya, xa = int(0.60 * h0), int(0.58 * w0)
+        reg = cv2.cvtColor(img0[ya:int(0.74 * h0), xa:int(0.78 * w0)], cv2.COLOR_BGR2HSV)
+        mb = cv2.inRange(reg, (88, 150, 180), (105, 255, 255))
+        nb, _lb, stb, ceb = cv2.connectedComponentsWithStats(mb)
+        cand = [i for i in range(1, nb) if stb[i][4] > 0.0025 * w0 * h0 and stb[i][2] > 0.06 * w0 and stb[i][3] > 0.04 * h0]
+        if cand:
+            i = max(cand, key=lambda i: stb[i][4])
+            g.click_rel((xa + ceb[i][0]) / w0, (ya + ceb[i][1]) / h0); sleep(3)
+            if close_gem_dialogs(g):
+                log("  - research: the suggested technology needs more resources (gem offer refused)")
+            else:
+                log("  research: started the technology the game suggested (blue RESEARCH button)")
+                if speedups:
+                    _use_speedups(g, sleep, "research")
+                recover_screen(g); sleep(1); recover_screen(g)
+                return True
+            recover_screen(g); sleep(1)
+            return True
+    except Exception as e:
+        log(f"    ! research: suggested technology: {e!r}")
     tab = focus
     if focus == "balanced":
         tab = "economy" if RES_STATE["last"] == "military" else "military"
@@ -5703,7 +5729,18 @@ def research(g, sleep, focus="balanced", speedups=False, use_bag=False):
             pm = cv2.erode(pm, _np.ones((3, 3), _np.uint8))     # thicker digits for the OCR
             parts.append(cv2.copyMakeBorder(pm, 16, 16, 30, 30 + max(0, 400 - pm.shape[1]), cv2.BORDER_CONSTANT, value=255))
         boxes, cands = [], []
-        if parts:
+        try:                                                 # v441: the levels ("4/10") by the bot's own digit reader
+            import bar_digits
+            for (bx, by, bw, bh) in bars:
+                rd = bar_digits.read_text(crop[max(0, by - 3):by + bh + 3, max(0, bx - 4):bx + bw + 4], 0.70)
+                m = re.fullmatch(r"(\d{1,2})/(\d{1,2})", rd[0]) if rd else None
+                if m:
+                    boxes.append((0, 0, 0, 0, rd[0]))
+                    if int(m.group(1)) < int(m.group(2)):
+                        cands.append(((x0 + bx + bw / 2) / w, (y0 + by + bh / 2) / h, rd[0]))
+        except Exception as e:
+            log(f"    (research own level reader failed: {e!r})")
+        if parts and not boxes:
             wmax = max(p_.shape[1] for p_ in parts)
             sheet = _np.vstack([cv2.copyMakeBorder(p_, 0, 0, 0, wmax - p_.shape[1], cv2.BORDER_CONSTANT, value=255) for p_ in parts])
             lines = _ocr_lines(cv2.cvtColor(sheet, cv2.COLOR_GRAY2BGR), "res_levels.png", scale=1.5)
