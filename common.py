@@ -524,7 +524,8 @@ def screen_is_clear(g=None):
     if g is None:
         return True
     img = g.screenshot()
-    if g.find_image("btn_x", 0.85, img=img) or g.find_image("btn_x2", 0.85, img=img) or profile_panel_open(img):
+    if g.find_image("btn_x", 0.85, img=img) or g.find_image("btn_x2", 0.85, img=img) or profile_panel_open(img) \
+            or g.find_image("btn_x_green", 0.85, img=img):
         return False
     return any(g.find_image(n, t, img=img) for n, t in (("space_on_map", 0.75), ("space_on_city", 0.75),
                                                           ("city_build_icon", 0.8), ("map_search_icon", 0.8),
@@ -649,7 +650,8 @@ def recover_screen(g=None, tries=4):
             g._click_absolute(*cf[0]); time.sleep(2.5)
             continue
         cts = g.find_image("click_to_start", 0.8, img=img)
-        xb = g.find_image("btn_x", 0.85, img=img) or g.find_image("btn_x2", 0.85, img=img)
+        xb = g.find_image("btn_x", 0.85, img=img) or g.find_image("btn_x2", 0.85, img=img) \
+            or g.find_image("btn_x_green", 0.85, img=img)                   # v426: green event windows ('DOWNLOAD NOW')
         back = g.find_image("btn_back", 0.8, img=img)
         if cts:
             log("  game start screen - pressing 'Click to Start'")

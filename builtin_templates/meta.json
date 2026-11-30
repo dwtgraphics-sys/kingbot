@@ -208,5 +208,8 @@
  },
  "cmd_reveal_history": {
   "width": 946
+ },
+ "btn_x_green": {
+  "width": 946
  }
 }
