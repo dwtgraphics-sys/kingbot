@@ -183,7 +183,11 @@ def read_text(crop, min_score=0.70):
         hmax = max(c[3] for c in comps)
         out, worst = "", 1.0
         for x, y, w, h, a, i in comps:
-            if h >= 0.78 * hmax and w >= 0.25 * hmax:
+            slash = h >= 0.6 * hmax and w <= 0.45 * hmax and a <= 0.44 * w * h     # v433: thin slanted stroke
+            if slash:
+                if not out.endswith("/"):
+                    out += "/"
+            elif h >= 0.78 * hmax and w >= 0.25 * hmax:
                 g = _glyph((lab[:, x:x + w] == i).astype(np.uint8), gray[:, x:x + w])
                 if g is None:
                     return None

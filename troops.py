@@ -54,13 +54,16 @@ def _expand_button(g, img):
         cnt = next((b for b in boxes if len(b[4]) <= 9 and re.search(r"\d\s*/\s*[1-6]", b[4])), None)
     if cnt is None:                                           # v401: the counter text is often unreadable (ArchLord:
         hsv = cv2.cvtColor(img[int(.08 * h):int(.36 * h), int(.90 * w):int(.975 * w)], cv2.COLOR_BGR2HSV)   # every read fell
-        m = cv2.inRange(hsv, (92, 110, 150), (118, 255, 255))     # back to the old card reader) - the blue square itself
-        n, _, stats, cents = cv2.connectedComponentsWithStats(m)
-        for i in range(1, n):
-            x, y, bw, bh, a = stats[i]
-            if 0.012 * w <= bw <= 0.03 * w and 0.7 <= bh / bw <= 1.4 and a > 0.5 * bw * bh:
-                log("    troops: counter text not read - expand button found by its colour")
-                return (int(.90 * w) + cents[i][0]) / w, (int(.08 * h) + cents[i][1]) / h
+        # back to the old card reader) - the blue square itself.  v433: on the map the water has almost the same
+        # blue and swallowed the button, so the strict (brighter, more saturated) range is tried first
+        for lo in ((95, 170, 200), (92, 110, 150)):
+            m = cv2.inRange(hsv, lo, (118, 255, 255))
+            n, _, stats, cents = cv2.connectedComponentsWithStats(m)
+            for i in range(1, n):
+                x, y, bw, bh, a = stats[i]
+                if 0.012 * w <= bw <= 0.03 * w and 0.7 <= bh / bw <= 1.4 and a > 0.5 * bw * bh:
+                    log("    troops: counter text not read - expand button found by its colour")
+                    return (int(.90 * w) + cents[i][0]) / w, (int(.08 * h) + cents[i][1]) / h
         log("    troops: march counter (X/5) not found")
         return None
     mm = re.search(r"(\d)\s*/\s*(\d)", cnt[4])
@@ -96,6 +99,26 @@ def _is_open(g, sleep):
     return None, None
 
 
+def _recall_ys(img, y0, y1):
+    """v433: centre y of every yellow recall button (right end of each row of the Troops list)."""
+    try:
+        import cv2
+        h, w = img.shape[:2]
+        xa, xb = int(0.70 * w), int(0.80 * w)
+        hsv = cv2.cvtColor(img[int(y0):int(y1), xa:xb], cv2.COLOR_BGR2HSV)
+        m = cv2.inRange(hsv, (12, 110, 170), (36, 255, 255))
+        n, _, st, ce = cv2.connectedComponentsWithStats(m)
+        ys = sorted(int(y0) + float(ce[i][1]) for i in range(1, n)
+                    if st[i][4] >= 0.00006 * w * h and st[i][2] <= 0.05 * w and st[i][3] <= 0.09 * h)
+        out = []
+        for y in ys:
+            if not out or y - out[-1] > 0.08 * h:
+                out.append(y)
+        return [y for y in out if y - 0.05 * h >= y0 and y + 0.05 * h <= y1]     # whole rows only
+    except Exception:
+        return []
+
+
 def _rows(img, top_y):
     """Parse the visible rows of the popup."""
     import cv2
@@ -117,10 +140,19 @@ def _rows(img, top_y):
     for a in anchors:                          # one anchor per row
         if not merged or a - merged[-1] > 0.04 * h:
             merged.append(a)
+    # v433: the OCR often reads the coordinates of one row only (4 armies out, 1 listed).  Every row has the yellow
+    # recall button at its right end - when more buttons than read coordinates are seen, the buttons set the rows.
+    btn_rows = _recall_ys(img, Y0, Y1)
+    by_btn = len(btn_rows) > len(merged)
+    if by_btn:
+        merged = btn_rows
     rows = []
     for i, a in enumerate(merged):
-        lo = (merged[i - 1] + a) / 2 if i else a - 0.09 * h
-        hi = (a + merged[i + 1]) / 2 if i + 1 < len(merged) else a + 0.09 * h
+        if by_btn:
+            lo, hi = a - 0.068 * h, a + 0.070 * h
+        else:
+            lo = (merged[i - 1] + a) / 2 if i else a - 0.09 * h
+            hi = (a + merged[i + 1]) / 2 if i + 1 < len(merged) else a + 0.09 * h
         rb = sorted([b for b in boxes if lo <= cy(b) < hi], key=lambda b: (round(cy(b) / (0.012 * h)), b[0]))
         if rb:
             rows.append((lo, hi, rb))
@@ -143,6 +175,9 @@ def _rows(img, top_y):
             ub = next((b for b in rb if re.search(r"units?", b[4], re.I)), None)
             if sb is None and ub is not None:        # the status word was not read: the bar sits just under "Units"
                 sb = (ub[0], ub[1] + 0.031 * h, ub[2], ub[3] + 0.031 * h, "")
+            if sb is None and by_btn:                # nothing read in this row: the bar sits just under the button's centre
+                _a = (lo + hi) / 2 - 0.001 * h
+                sb = (0, _a + 0.016 * h, 0, _a + 0.016 * h, "")
             if sb is not None:
                 by = int((sb[1] + sb[3]) / 2)
                 bar = img[max(0, by - 8):by + 8, int(0.41 * w):int(0.665 * w)]
