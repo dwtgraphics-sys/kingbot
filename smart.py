@@ -5786,9 +5786,14 @@ def _open_characters(g, sleep):
         _barb_close(g, sleep)
     g.click_rel(0.030, 0.040); sleep(3)                      # governor avatar -> profile
     img = g.screenshot()
-    hit = _ocr_find(img, ("setting",), (0.0, 0.70, 1.0, 1.0))
+    gear = [p for p in (g.find_image("profile_settings", 0.85, img=img, find_all=True) or []) if p[0] < 0.35 and p[1] > 0.7]
+    hit = None
+    if gear:                                                 # v413: the gear icon (the buttons have no words; on
+        hit = (gear[0][0], gear[0][1], "gear icon")          # newer accounts there is one more icon before it)
+    else:
+        hit = _ocr_find(img, ("setting",), (0.0, 0.70, 1.0, 1.0))
     if hit:
-        log(f"  profile: 'Settings' found by its word at {hit[0]:.3f},{hit[1]:.3f}")
+        log(f"  profile: 'Settings' found ({hit[2]}) at {hit[0]:.3f},{hit[1]:.3f}")
         g.click_rel(hit[0], hit[1])
     else:
         log("  profile: the word 'Settings' was not read - using its usual spot")

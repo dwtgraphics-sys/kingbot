@@ -202,5 +202,8 @@
  },
  "queue_btn": {
   "width": 1031
+ },
+ "profile_settings": {
+  "width": 946
  }
 }
