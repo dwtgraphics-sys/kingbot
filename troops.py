@@ -122,6 +122,39 @@ def _recall_ys(img, y0, y1):
         return []
 
 
+def _fuzzy_names(rb, have, roster):
+    """v447: commander names the exact match missed ("Seondek", "Cle0patra VII"): every run of 1-3 words of a box
+    is compared with the roster; a close match (difflib >= 0.84, length within 2) counts.  Returns [(name, pos)]."""
+    import difflib
+    keys = {}
+    for cn in roster:
+        k = re.sub(r"[^a-z]", "", cn.lower())
+        if len(k) > 4:
+            keys.setdefault(k, cn)
+    got, hk = [], {re.sub(r"[^a-z]", "", n.lower()) for n in have}
+    for b in sorted(rb, key=lambda b: b[0]):
+        t = b[4]
+        if XY.search(t.replace(" ", "")) or re.search(r"units?|\d{2}:\d{2}", t, re.I):
+            continue
+        words = [w for w in re.split(r"[\s/|,]+", t) if w]
+        for i in range(len(words)):
+            for j in range(i + 1, min(len(words), i + 3) + 1):
+                q = re.sub(r"[^a-z]", "", "".join(words[i:j]).lower().replace("0", "o").replace("1", "l"))
+                if len(q) < 5:
+                    continue
+                best, br = None, 0.0
+                for k, cn in keys.items():
+                    if abs(len(k) - len(q)) > 2 or k in hk:
+                        continue
+                    r = difflib.SequenceMatcher(None, q, k).ratio()
+                    if r > br:
+                        best, br = cn, r
+                if best and br >= 0.84 and best not in have and all(best != g[0] for g in got):
+                    got.append((best, (b[0], i)))
+                    hk.add(re.sub(r"[^a-z]", "", best.lower()))
+    return got
+
+
 def _rows(img, top_y):
     """Parse the visible rows of the popup."""
     import cv2
@@ -152,8 +185,12 @@ def _rows(img, top_y):
         merged = btn_rows
     rows = []
     for i, a in enumerate(merged):
-        if by_btn:
-            lo, hi = a - 0.068 * h, a + 0.070 * h
+        if by_btn:                               # v447: a row's band stops half-way to its neighbours' buttons -
+            lo, hi = a - 0.068 * h, a + 0.070 * h    # the next army's names were read into this one
+            if i:
+                lo = max(lo, (merged[i - 1] + a) / 2)
+            if i + 1 < len(merged):
+                hi = min(hi, (a + merged[i + 1]) / 2)
         else:
             lo = (merged[i - 1] + a) / 2 if i else a - 0.09 * h
             hi = (a + merged[i + 1]) / 2 if i + 1 < len(merged) else a + 0.09 * h
@@ -242,6 +279,12 @@ def _rows(img, top_y):
                 if len(k) > 3 and k in bl and cn not in names and not any(cn != o and k in o.lower().replace(" ", "") for o in names):
                     names.append(cn)
                     _pos[cn] = (b[0], bl.find(k))
+        if len(names) < 2:                           # v447: a name with one or two letters read wrong is matched loosely
+            for n2, p2 in _fuzzy_names(rb, names, smart.COMMANDER_NAMES):
+                names.append(n2)
+                _pos[n2] = p2
+                if len(names) >= 2:
+                    break
         names.sort(key=lambda n: _pos[n])
         names = [n for n in names if not any(n != o and n.lower() in o.lower() for o in names)]
         if names:
@@ -290,6 +333,33 @@ def _rows(img, top_y):
     return out
 
 
+_SENT = {"at": 0.0}
+
+
+def _send_frame(img, page, rows):
+    """v447: the Troops list frames (and the rows read from them) go to this server's own outbox at most every
+    45 min - the readers are tuned on the real pictures (troops_<page>.jpg, troops_rows.json)."""
+    try:
+        import cv2, json, os, control, server_config
+        if page == 0:
+            if _time.time() - _SENT["at"] < 2700:
+                _SENT["go"] = False
+                return
+            _SENT["at"], _SENT["go"], _SENT["rows"] = _time.time(), True, []
+        if not _SENT.get("go"):
+            return
+        folder = os.path.dirname(server_config.path("screen"))
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if ok:
+            control._gh_put_bytes(f"{folder}/troops_{page}.jpg", control._seal_bytes(buf.tobytes()), f"bot: troops frame {page}")
+        _SENT["rows"].append({"page": page, "rows": [{k: v for k, v in r.items() if k != "avatar"} for r in rows]})
+        control._gh_put_bytes(f"{folder}/troops_rows.json",
+                              control._seal_bytes(json.dumps(_SENT["rows"], ensure_ascii=False, indent=1).encode()),
+                              "bot: troops rows")
+    except Exception:
+        pass
+
+
 def read_troops(g, sleep, expected=None):
     import smart
     from common import recover_screen
@@ -315,6 +385,7 @@ def read_troops(g, sleep, expected=None):
                 log(f"    troops: page {page}: {len(rows)} row(s), list top y={int(top)}")
             except Exception:
                 pass
+            _send_frame(img, page, rows)
             new = 0
             for a in rows:
                 key = (a.get("x"), a.get("y"), a.get("units"), tuple(a.get("commanders") or ()))
