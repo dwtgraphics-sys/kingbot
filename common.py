@@ -532,6 +532,44 @@ def screen_is_clear(g=None):
                                                           ("hud_space_city", 0.85), ("hud_space_map", 0.85)))
 
 
+def welcome_back(g=None, img=None):
+    """v453 (owner): a character left for a long time opens with a letter - "Dearest Governor ... return gifts" in a
+    red envelope with a golden "Welcome Back" in the middle. There is no X: the gifts are taken by pressing the
+    golden heap, again until the letter is gone. Returns True when the letter was there."""
+    g = g or CURRENT_GAME[0]
+    if g is None:
+        return False
+
+    def _there(im):
+        try:
+            import cv2
+            h, w = im.shape[:2]
+            hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV)
+            red = cv2.inRange(hsv, (0, 140, 120), (9, 255, 255)) | cv2.inRange(hsv, (172, 140, 120), (180, 255, 255))
+            paper = cv2.inRange(hsv, (10, 10, 190), (35, 90, 255))
+            return (red[int(.70 * h):int(.86 * h), int(.30 * w):int(.72 * w)].mean() / 255.0 > 0.75
+                    and paper[int(.20 * h):int(.52 * h), int(.34 * w):int(.66 * w)].mean() / 255.0 > 0.60)
+        except Exception:
+            return False
+
+    img = g.screenshot() if img is None else img
+    if not _there(img):
+        return False
+    log("  welcome back: the return letter of a long-idle character is open - taking the return gifts")
+    for n in range(6):
+        g.click_rel(0.508, 0.635); time.sleep(3.0)
+        if not _there(g.screenshot()):
+            log(f"  welcome back: the letter is gone after {n + 1} tap(s)")
+            try:
+                import cv2
+                cv2.imwrite(os.path.join(BASE, "claude_out", "welcome_after.png"), g.screenshot())
+            except Exception:
+                pass
+            return True
+    log("  ! welcome back: the letter is still open")
+    return True
+
+
 def skip_counselor(g=None, img=None, max_taps=25):
     """v339 (owner): the tutorial 'Counselor' lady talks in a box at the bottom - press the arrow at the
     box's bottom-right (or the box itself) until she is gone. Returns True when she was there."""
@@ -603,6 +641,8 @@ def recover_screen(g=None, tries=4):
         close_gem_dialogs(g)
         img = g.screenshot()
         if skip_counselor(g, img=img):                     # v339: tutorial "Counselor" talk - skip it
+            continue
+        if welcome_back(g, img=img):                       # v453: the "Welcome Back" letter of a long-idle character
             continue
         chat = g.find_image("chat_close", 0.85, img=img)
         if chat:
