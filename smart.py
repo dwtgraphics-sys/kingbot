@@ -1724,6 +1724,10 @@ def survey_city(g, sleep, force=False):
                        and abs(o.get("x", 9) - b["x"]) < 0.09 and abs(o.get("y", 9) - b["y"]) < 0.10), None)
             if pb:
                 b["level"] = pb["level"]
+    for o in (old.get("list") or []):                        # v472: a building seen last time and missed now (a bubble
+        if not any(b["name"] == o.get("name") and abs(b["x"] - o.get("x", 9)) < 0.09 and abs(b["y"] - o.get("y", 9)) < 0.10
+                   for b in lst) and o.get("name") and o.get("seen", 0) < 3:      # was over it) stays for three surveys
+            lst.append(dict(o, seen=o.get("seen", 0) + 1))
     lst.sort(key=lambda b: (b["kind"], -(b["level"] or 0)))
     if not lst:
         log("  ! city survey: no building name was read"); return False
