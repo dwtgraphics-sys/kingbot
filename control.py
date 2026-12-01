@@ -203,15 +203,18 @@ def _gh_put_bytes(path, raw_bytes, message):
             log(f"! SAFETY: refused to write '{str(path)[:80]}' - it is outside this server's folder "
                 f"({server_config.server_id()})")
         return False
-    existing = _gh_request(path, "GET")
-    sha = existing.get("sha") if isinstance(existing, dict) else None
-    body = {
-        "message": message,
-        "content": base64.b64encode(raw_bytes).decode("ascii")
-    }
-    if sha:
-        body["sha"] = sha
-    return _gh_request(path, "PUT", body) is not None
+    content = base64.b64encode(raw_bytes).decode("ascii")
+    for attempt in range(3):                            # v482: GitHub answers 409 when another write moved the
+        existing = _gh_request(path, "GET")             # branch at the same moment - read the sha again and retry
+        sha = existing.get("sha") if isinstance(existing, dict) else None
+        body = {"message": message, "content": content}
+        if sha:
+            body["sha"] = sha
+        if _gh_request(path, "PUT", body) is not None:
+            return True
+        import time as _t
+        _t.sleep(2 + 3 * attempt)
+    return False
 
 def _smart_names():
     try:
