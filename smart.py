@@ -1549,6 +1549,11 @@ def survey_city(g, sleep, force=False):
         img = g.screenshot()
         h, w = img.shape[:2]
         rb = [r for r in _ribbons(img) if abs((r[0] + r[2]) / 2 / w - x) < 0.20 and -0.30 < (r[1] + r[3]) / 2 / h - y < 0.08]
+        if k % 6 == 0:
+            try:
+                cv2.imwrite(os.path.join(dbg, f"frame_{k}.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            except Exception:
+                pass
         if not rb:
             continue
         r = min(rb, key=lambda r: abs((r[0] + r[2]) / 2 / w - x) + abs((r[1] + r[3]) / 2 / h - y))
@@ -4411,6 +4416,9 @@ def _bpos_file():
 
 def _char_key():
     import control
+    rot = (control.CITY.get("rotation") or {}).get("char")   # v458: the character the bot switched to - the saved
+    if rot:                                                  # characters list still marked the previous one "current"
+        return rot
     c = next((c for c in (control.CITY.get("characters") or []) if c.get("current")), None)
     return (c or {}).get("name") or "default"
 
