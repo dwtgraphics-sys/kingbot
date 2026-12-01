@@ -1475,6 +1475,146 @@ def learn_city(g, sleep, kinds=None):
     return found
 
 
+# ---------------- v455 (owner): city survey - every building, its level and its place, per character ----------------
+SURVEY_GRID = [(x / 1000.0, y / 1000.0) for y in range(215, 840, 70) for x in range(160, 925, 70)]
+SURVEY_DAYS = 7
+
+
+def _survey_file():
+    from common import BASE
+    return os.path.join(BASE, "city_survey.json")
+
+
+def _survey_load():
+    import json
+    try:
+        return json.load(open(_survey_file(), encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _ribbons(img):
+    """The blue name ribbon of a selected building ("Siege Workshop" + "Level 13" under it) -> [(x0, y0, x1, y1)] px."""
+    import cv2
+    h, w = img.shape[:2]
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (98, 140, 110), (114, 255, 255))
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (9, 3)))
+    n, _lab, st, _ce = cv2.connectedComponentsWithStats(m)
+    out = []
+    for i in range(1, n):
+        x, y, bw, bh, a = [int(v) for v in st[i]]
+        if 0.085 * w <= bw <= 0.30 * w and 0.030 * h <= bh <= 0.070 * h and a > 0.55 * bw * bh:
+            cy = (y + bh / 2) / h
+            if 0.10 < cy < 0.88 and not (x / w < 0.19 and cy > 0.10 and cy < 0.92 and bw < 0.12 * w):
+                out.append((x, y, x + bw, y + bh))
+    return out
+
+
+def _survey_kind(name):
+    n = _norm_text(name)
+    for kind, words in BUILDING_WORDS.items():
+        if any(_norm_text(wd) and _norm_text(wd) in n for wd in words):
+            return kind
+    return re.sub(r"[^a-z0-9]+", "_", n).strip("_")[:30]
+
+
+def survey_city(g, sleep, force=False):
+    """Tap a grid over the city; every tap that selects a building shows its blue ribbon with the NAME and the
+    LEVEL under it. The list (name, level, place) is kept per character, sent to the dashboard, and the places of
+    known buildings are remembered for the other tasks. Nothing is pressed but the buildings themselves; a window
+    that opens is closed. Runs once per character, then again after SURVEY_DAYS days."""
+    import control, json, time as _t, cv2
+    from common import BASE
+    ck = _char_key()
+    store = _survey_load()
+    old = store.get(ck) or {}
+    if not force and old.get("ts") and _t.time() - old["ts"] < SURVEY_DAYS * 86400 and old.get("list"):
+        control.CITY["buildings"] = {"char": ck, "at": old.get("at", ""), "list": old["list"]}
+        log(f"  - city survey: {len(old['list'])} building(s) of {ck} known since {old.get('at')}")
+        return True
+    if not _city_reset(g, sleep):
+        log("  ! city survey: the city view did not open"); return False
+    log(f"  city survey: {len(SURVEY_GRID)} spots, character {ck}")
+    found, dbg = [], os.path.join(BASE, "claude_out", "survey")
+    os.makedirs(dbg, exist_ok=True)
+    for k, (x, y) in enumerate(SURVEY_GRID):
+        if (x < 0.14 and 0.26 < y < 0.64) or (x > 0.925 and y < 0.46):       # quest list / armies list
+            continue
+        if not _in_city(g):
+            recover_screen(g); sleep(1)
+            if not _in_city(g) and not _city_reset(g, sleep):
+                break
+        g.click_rel(x, y); sleep(1.5)
+        img = g.screenshot()
+        h, w = img.shape[:2]
+        rb = [r for r in _ribbons(img) if abs((r[0] + r[2]) / 2 / w - x) < 0.20 and -0.30 < (r[1] + r[3]) / 2 / h - y < 0.08]
+        if not rb:
+            continue
+        r = min(rb, key=lambda r: abs((r[0] + r[2]) / 2 / w - x) + abs((r[1] + r[3]) / 2 / h - y))
+        crop = img[max(0, r[1] - 4):min(h, r[3] + int(0.045 * h)), max(0, r[0] - 12):min(w, r[2] + 12)]
+        lines = _ocr_lines(crop, "survey_ocr.png", scale=3.0)
+        txt = " | ".join(lines)
+        lm = re.search(r"(?:level|lvl|lv|evel)\W{0,3}(\d{1,2})", txt, re.I)
+        name = next((l.strip() for l in lines if re.search(r"[A-Za-z\u0600-\u06ff]{3,}", l)
+                     and not re.match(r"\W*(level|lvl|lv)\b", l.strip(), re.I)), "")
+        name = re.sub(r"\s*(level|lvl)\W*\d*\s*$", "", name, flags=re.I).strip(" |-")
+        if not name:
+            try:
+                if len(os.listdir(dbg)) < 80:
+                    cv2.imwrite(os.path.join(dbg, f"noname_{k}.png"), crop)
+            except Exception:
+                pass
+            continue
+        lvl = int(lm.group(1)) if lm and 1 <= int(lm.group(1)) <= 25 else None
+        if lvl is None:
+            try:
+                if len(os.listdir(dbg)) < 80:
+                    cv2.imwrite(os.path.join(dbg, f"nolevel_{k}.png"), crop)
+            except Exception:
+                pass
+        rx, ry = (r[0] + r[2]) / 2 / w, (r[1] + r[3]) / 2 / h
+        dup = next((b for b in found if abs(b["rx"] - rx) < 0.035 and abs(b["ry"] - ry) < 0.035), None)
+        if dup:
+            if dup.get("level") is None and lvl is not None:
+                dup["level"] = lvl
+            continue
+        found.append({"name": name[:40], "kind": _survey_kind(name), "level": lvl,
+                      "x": round(x, 3), "y": round(y, 3), "rx": rx, "ry": ry})
+        log(f"    city survey: {name} level {lvl if lvl is not None else '?'} at {x:.2f},{y:.2f}")
+    try:
+        recover_screen(g)
+        g.click_rel(*CITY_EMPTY); sleep(0.8)
+    except Exception:
+        pass
+    lst = [{k2: v for k2, v in b.items() if k2 not in ("rx", "ry")} for b in found]
+    lst.sort(key=lambda b: (b["kind"], -(b["level"] or 0)))
+    if not lst:
+        log("  ! city survey: no building name was read"); return False
+    at = _t.strftime("%Y-%m-%d %H:%M")
+    store[ck] = {"ts": _t.time(), "at": at, "list": lst}
+    try:
+        json.dump(store, open(_survey_file(), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    except Exception as e:
+        log(f"  ! city survey: not saved ({e!r})")
+    control.CITY["buildings"] = {"char": ck, "at": at, "list": lst}
+    for b in lst:                                            # the other tasks find these buildings at once
+        if b["kind"] in BUILDING_WORDS:
+            try:
+                _bpos(b["kind"], (b["x"], b["y"]))
+            except Exception:
+                pass
+    ch = next((b for b in lst if b["kind"] == "city_hall" and b.get("level")), None)
+    if ch:
+        control.CITY["city_hall_level"] = ch["level"]
+        try:
+            ch_locks()
+        except Exception:
+            pass
+    log(f"  city survey: {len(lst)} building(s) of {ck}: " + ", ".join(f"{b['name']} {b['level'] or '?'}" for b in lst)[:900])
+    return True
+
+
 def _building_probe(g, sleep, kind):
     """probe(x, y) for _scan_building: the label above the clicked spot must read this building."""
     def probe(x, y):
@@ -5871,6 +6011,7 @@ def research(g, sleep, focus="balanced", speedups=False, use_bag=False):
 SMART["heal"] = heal
 SMART["build_upgrade"] = build_upgrade
 SMART["research"] = research
+SMART["survey_city"] = survey_city
 
 
 def barb_probe(g, sleep):

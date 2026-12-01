@@ -1447,6 +1447,9 @@ def _do_action(g, req):
             smart.purge_characters("dashboard")
         elif do == "conduct_resume":                               # URGENT-02: the owner resumes after a Conduct safety stop
             smart.conduct_clear("resumed from the dashboard")
+        elif do == "survey_city":                                  # v455: read every building and its level now
+            ctl.write_status(state="working", task="city survey: reading the buildings and their levels")
+            smart.survey_city(g, sleep, force=True)
         elif do == "read_city_hall":                               # v343: read the City Hall level now
             smart.read_city_hall(g, sleep)
         elif do == "read_conduct":                                 # URGENT-02: read the Conduct Score now
@@ -1819,6 +1822,14 @@ def _refresh_after_switch():
         except Exception as e:
             log(f"  ! commanders read after switch failed: {e!r}")
         save_json(TASK_STATE_FILE, st)
+        # v455 (owner): on the first login of a character (and weekly) - every building, its level and place
+        ctl.write_status(state="working", task="city survey: reading the buildings and their levels")
+        try:
+            smart.survey_city(g, sleep)
+        except (Stop, SystemExit, pyautogui.FailSafeException):
+            raise
+        except Exception as e:
+            log(f"  ! city survey after switch failed: {e!r}")
         ctl.write_status(state="working", task="profile updated after character switch")
     except (Stop, SystemExit, pyautogui.FailSafeException):
         raise
