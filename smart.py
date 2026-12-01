@@ -1544,6 +1544,9 @@ SURVEY_NAMES = ("City Hall", "Castle", "Academy", "Alliance Center", "Archery Ra
                 "Watchtower", "Embassy", "Market", "Bulletin Board", "Road")
 
 
+SURVEY_NO_LEVEL = ("Builder's Hut", "Shop", "Courier Station", "Lyceum of Wisdom", "Monument", "Road", "Bulletin Board")
+
+
 def _survey_name(name):
     """OCR slips ("City Hau", "Lumber Mitt") -> the nearest known building name."""
     import difflib
@@ -1570,6 +1573,16 @@ def survey_restore():
             control.CITY["buildings"] = {"char": ck, "at": old.get("at", ""), "list": old["list"]}
         elif not old.get("list") and cur.get("char") not in (None, ck):
             control.CITY.pop("buildings", None)              # never the previous character's city
+        import json
+        try:
+            ro = (json.load(open(_research_file(), encoding="utf-8")).get(ck)) or {}
+        except Exception:
+            ro = {}
+        if ro.get("economy") or ro.get("military"):
+            control.CITY["research_levels"] = {"char": ck, "at": ro.get("at", ""), "economy": ro.get("economy", []),
+                                               "military": ro.get("military", [])}
+        elif (control.CITY.get("research_levels") or {}).get("char") not in (None, ck):
+            control.CITY.pop("research_levels", None)
     except Exception:
         pass
 
@@ -1607,8 +1620,11 @@ def survey_city(g, sleep, force=False):
             if not _city_strict(g, pre):
                 log("  ! city survey: the plain city is not showing - stopped here (what was read is kept)")
                 break
-        if _on_bubble(pre, x, y):
-            continue
+        if _on_bubble(pre, x, y):                            # v465 (owner: the Tavern and a Hospital were missed) - a
+            y2 = y + 0.085                                   # bubble hangs over its building: tap the building under it
+            if y2 > 0.86 or _on_bubble(pre, x, y2):
+                continue
+            y = y2
         g.click_rel(x, y); sleep(1.5)
         img = g.screenshot()
         if not _city_strict(g, img):                         # the tap opened a window - close it, read nothing
@@ -1653,6 +1669,20 @@ def survey_city(g, sleep, force=False):
                 pass
             continue
         name = _survey_name(name)
+        if not lm and name not in SURVEY_NO_LEVEL:           # v465: once more on a fresh frame (the label fades in)
+            try:
+                sleep(0.7)
+                im3 = g.screenshot()
+                cxr = (r[0] + r[2]) // 2
+                for sc3, pad in ((6.0, 0), (8.0, 2)):
+                    ln = im3[max(0, r[3] - 5 - pad):min(h, r[3] + 12 + pad), max(0, cxr - 58):min(w, cxr + 58)]
+                    t3 = " ".join(_ocr_lines(ln, "survey_lvl3.png", scale=sc3))
+                    lm = re.search(r"(?:level|lvl|lv|evel|eve[il1]|leve)\W{0,3}(\d{1,2})\b", t3, re.I) \
+                        or re.search(r"[A-Za-z]{3,}\W{0,3}(\d{1,2})\s*$", t3.strip())
+                    if lm:
+                        break
+            except Exception:
+                pass
         lvl = int(lm.group(1)) if lm and 1 <= int(lm.group(1)) <= 25 else None
         if lvl is None:
             try:
@@ -1699,6 +1729,106 @@ def survey_city(g, sleep, force=False):
         except Exception:
             pass
     log(f"  city survey: {len(lst)} building(s) of {ck}: " + ", ".join(f"{b['name']} {b['level'] or '?'}" for b in lst)[:900])
+    return True
+
+
+# ---------------- v465 (owner): research survey - every technology and its level, per character ----------------
+def _research_file():
+    from common import BASE
+    return os.path.join(BASE, "research_survey.json")
+
+
+def survey_research(g, sleep, force=False):
+    """Open the Academy's technology tree (Queue Overview -> Tech Research -> the flask button), walk both tabs page
+    by page and read every technology's NAME and LEVEL ("4/10" on its bar). Nothing is researched: no node is
+    pressed. Kept per character; again after SURVEY_DAYS days."""
+    import control, json, time as _t, cv2, numpy as _np
+    import queue_manager as _qm, bar_digits
+    from common import BASE
+    ck = _char_key()
+    try:
+        store = json.load(open(_research_file(), encoding="utf-8"))
+    except Exception:
+        store = {}
+    old = store.get(ck) or {}
+    if not force and old.get("ts") and _t.time() - old["ts"] < SURVEY_DAYS * 86400 and (old.get("economy") or old.get("military")):
+        control.CITY["research_levels"] = {"char": ck, "at": old.get("at", ""), "economy": old.get("economy", []),
+                                           "military": old.get("military", [])}
+        log(f"  - research survey: {len(old.get('economy', []))} economic + {len(old.get('military', []))} military "
+            f"technologies of {ck} known since {old.get('at')}")
+        return True
+    if _qm.open_panel(g, sleep) is None or not _qm.tap_row(g, sleep, "research"):
+        log("  ! research survey: the Tech Research row was not found"); recover_screen(g); return False
+    sleep(2.5)
+    btns = _qm.menu_buttons(g)
+    if not btns:
+        log("  ! research survey: the Academy's buttons did not show"); recover_screen(g); return False
+    g.click_rel(*btns[-1]); sleep(3.0)                       # the flask is the right-most button (busy or idle)
+    img = g.screenshot()
+    h, w = img.shape[:2]
+    x = g.find_image("btn_x", 0.8, img=img)
+    reg = cv2.cvtColor(img[int(0.60 * h):int(0.74 * h), int(0.58 * w):int(0.78 * w)], cv2.COLOR_BGR2HSV)
+    if cv2.inRange(reg, (88, 150, 180), (105, 255, 255)).mean() / 255.0 > 0.30 and x:
+        g.click_rel(*x[0]); sleep(2.0)                       # the suggested technology's window lies over the tree
+    dbg = os.path.join(BASE, "claude_out", "survey")
+    os.makedirs(dbg, exist_ok=True)
+    out = {}
+    for tab, ty in (("economy", 0.37), ("military", 0.461)):
+        g.click_rel(0.19, ty); sleep(2.5)
+        for _ in range(7):                                   # to the start of the tree
+            _drag(g, 0.30, 0.52, 0.72, 0.52, 0.4); sleep(0.7)
+        techs, stale = [], 0
+        for page in range(14):
+            img = g.screenshot()
+            x0, y0 = int(0.225 * w), int(0.26 * h)
+            crop = img[y0:int(0.80 * h), x0:int(0.775 * w)]
+            if page < 3:
+                try:
+                    cv2.imwrite(os.path.join(dbg, f"research_{tab}_{page}.png"), img)
+                except Exception:
+                    pass
+            bb, gg, rr = [crop[:, :, i].astype(int) for i in range(3)]
+            bm = ((bb > 110) & (rr < 80) & (gg < 150) & (gg > 40)).astype(_np.uint8) * 255
+            n_, _l, st_, _c = cv2.connectedComponentsWithStats(bm)
+            bars = [tuple(int(v) for v in st_[i][:4]) for i in range(1, n_) if st_[i][2] > 30 and 4 <= st_[i][3] <= 20]
+            boxes = _ocr_boxes(crop, "rs_page.png", 2.0) if bars else []
+            new = 0
+            for (bx, by, bw, bh) in bars:
+                nm = " ".join(b[4] for b in sorted(boxes, key=lambda b: b[0])
+                              if by - 26 <= (b[1] + b[3]) / 2 <= by - 2 and b[2] > bx - 6 and b[0] < bx + bw + 40).strip()
+                nm = re.sub(r"\s+", " ", nm)[:40]
+                if len(re.sub(r"[^A-Za-z]", "", nm)) < 3:
+                    continue
+                lv = mx = None
+                for th in (170, 140, 120):
+                    rd = bar_digits.read_text(crop[max(0, by - 3):by + bh + 3, max(0, bx - 4):bx + bw + 4], 0.60, th)
+                    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})", rd[0]) if rd else None
+                    if m and int(m.group(1)) <= int(m.group(2)):
+                        lv, mx = int(m.group(1)), int(m.group(2)); break
+                key = re.sub(r"[^a-z]", "", nm.lower())
+                cur = next((t for t in techs if t["key"] == key), None)
+                if cur:
+                    if cur["level"] is None and lv is not None:
+                        cur["level"], cur["max"] = lv, mx
+                    continue
+                techs.append({"key": key, "name": nm, "level": lv, "max": mx}); new += 1
+            stale = stale + 1 if not new else 0
+            if stale >= 2:
+                break
+            _drag(g, 0.70, 0.52, 0.40, 0.52, 0.5); sleep(1.2)
+        out[tab] = [{k2: v for k2, v in t.items() if k2 != "key"} for t in techs]
+        log(f"  research survey: {tab}: {len(techs)} technologies: " + ", ".join(
+            f"{t['name']} {t['level'] if t['level'] is not None else '?'}/{t['max'] or '?'}" for t in techs)[:700])
+    recover_screen(g); sleep(1); recover_screen(g)
+    if not (out.get("economy") or out.get("military")):
+        log("  ! research survey: no technology was read"); return False
+    at = _t.strftime("%Y-%m-%d %H:%M")
+    store[ck] = {"ts": _t.time(), "at": at, "economy": out.get("economy", []), "military": out.get("military", [])}
+    try:
+        json.dump(store, open(_research_file(), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    except Exception as e:
+        log(f"  ! research survey: not saved ({e!r})")
+    control.CITY["research_levels"] = {"char": ck, "at": at, "economy": out.get("economy", []), "military": out.get("military", [])}
     return True
 
 
@@ -6102,6 +6232,7 @@ SMART["heal"] = heal
 SMART["build_upgrade"] = build_upgrade
 SMART["research"] = research
 SMART["survey_city"] = survey_city
+SMART["survey_research"] = survey_research
 
 
 def barb_probe(g, sleep):

@@ -170,12 +170,12 @@ def read_seconds(bar, thr=170, days=True):
         return None
 
 
-def read_text(crop, min_score=0.70):
+def read_text(crop, min_score=0.70, thr=170):
     """v430: a short white number text such as '1,500/1,500' or '12,726' -> '1500/1500' / '12726' (digits by the
     game-font samples; small marks low on the line are commas, other thin marks are the slash). None if unsure."""
     try:
         import cv2
-        m, gray = _prep(crop)
+        m, gray = _prep(crop, thr)
         n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
         comps = sorted((int(st[i][0]), int(st[i][1]), int(st[i][2]), int(st[i][3]), int(st[i][4]), i) for i in range(1, n)
                        if st[i][4] >= 5)
