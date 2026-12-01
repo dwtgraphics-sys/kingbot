@@ -1477,20 +1477,55 @@ def learn_city(g, sleep, kinds=None):
 
 # ---------------- v455 (owner): city survey - every building, its level and its place, per character ----------------
 SURVEY_GRID = [(x / 1000.0, y / 1000.0) for y in range(215, 840, 70) for x in range(160, 925, 70)]
-SURVEY_DAYS = 7
+SURVEY_DAYS = 30                                             # v481 (owner): a reading is kept for 30 days
+
+
+# v481 (owner): the bot's "brain" of ONE server. What it reads about the characters (buildings, technologies, card
+# names) is kept in this server's own folder inside the bot's files - state/brain/<server id>/ - which an update never
+# touches and which is never sent to GitHub or to another server. Every file carries the server's name; a file that
+# was copied from another server is not used.
+def _brain_file(name):
+    import server_config
+    from common import BASE
+    sid = server_config.server_id() or "server"
+    d = os.path.join(BASE, "state", "brain", sid)
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, name), sid
+
+
+def _brain_load(name, legacy=None):
+    import json
+    from common import BASE
+    f, sid = _brain_file(name)
+    try:
+        d = json.load(open(f, encoding="utf-8"))
+        if d.get("server") != sid:
+            log(f"  ! brain: {name} belongs to server '{d.get('server')}', not to this one ({sid}) - not used")
+            return {}
+        return d.get("chars") or {}
+    except Exception:
+        pass
+    if legacy:                                               # the first files lay loose in the bot's folder
+        try:
+            return json.load(open(os.path.join(BASE, legacy), encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def _brain_save(name, chars):
+    import json, time as _t
+    f, sid = _brain_file(name)
+    json.dump({"server": sid, "saved": _t.strftime("%Y-%m-%d %H:%M"), "keep_days": SURVEY_DAYS, "chars": chars},
+              open(f, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
 
 def _survey_file():
-    from common import BASE
-    return os.path.join(BASE, "city_survey_v2.json")   # v476: the first file mixed two characters
+    return _brain_file("buildings.json")[0]
 
 
 def _survey_load():
-    import json
-    try:
-        return json.load(open(_survey_file(), encoding="utf-8"))
-    except Exception:
-        return {}
+    return _brain_load("buildings.json", "city_survey_v2.json")
 
 
 def _ribbons(img):
@@ -1617,7 +1652,7 @@ def survey_restore():
             control.CITY.pop("buildings", None)              # never the previous character's city
         import json
         try:
-            ro = (json.load(open(_research_file(), encoding="utf-8")).get(ck)) or {}
+            ro = _brain_load("research.json", "research_survey.json").get(ck) or {}
         except Exception:
             ro = {}
         if ro.get("economy") or ro.get("military"):
@@ -1743,7 +1778,7 @@ def survey_city(g, sleep, force=False):
     at = _t.strftime("%Y-%m-%d %H:%M")
     store[ck] = {"ts": _t.time(), "at": at, "list": lst}
     try:
-        json.dump(store, open(_survey_file(), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        _brain_save("buildings.json", store)
     except Exception as e:
         log(f"  ! city survey: not saved ({e!r})")
     control.CITY["buildings"] = {"char": ck, "at": at, "list": lst}
@@ -1760,14 +1795,14 @@ def survey_city(g, sleep, force=False):
             ch_locks()
         except Exception:
             pass
+    log(f"  city survey: kept for {SURVEY_DAYS} days in this server's own file {os.path.relpath(_survey_file(), os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(_survey_file())))))}")
     log(f"  city survey: {len(lst)} building(s) of {ck}: " + ", ".join(f"{b['name']} {b['level'] or '?'}" for b in lst)[:900])
     return True
 
 
 # ---------------- v465 (owner): research survey - every technology and its level, per character ----------------
 def _research_file():
-    from common import BASE
-    return os.path.join(BASE, "research_survey.json")
+    return _brain_file("research.json")[0]
 
 
 TECH_NAMES = (
@@ -1807,10 +1842,7 @@ def survey_research(g, sleep, force=False):
     import queue_manager as _qm, bar_digits
     from common import BASE
     ck = _char_key()
-    try:
-        store = json.load(open(_research_file(), encoding="utf-8"))
-    except Exception:
-        store = {}
+    store = _brain_load("research.json", "research_survey.json")
     old = store.get(ck) or {}
     if not force and old.get("ts") and _t.time() - old["ts"] < SURVEY_DAYS * 86400 and (old.get("economy") or old.get("military")):
         control.CITY["research_levels"] = {"char": ck, "at": old.get("at", ""), "economy": old.get("economy", []),
@@ -1896,7 +1928,7 @@ def survey_research(g, sleep, force=False):
     at = _t.strftime("%Y-%m-%d %H:%M")
     store[ck] = {"ts": _t.time(), "at": at, "economy": out.get("economy", []), "military": out.get("military", [])}
     try:
-        json.dump(store, open(_research_file(), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        _brain_save("research.json", store)
     except Exception as e:
         log(f"  ! research survey: not saved ({e!r})")
     control.CITY["research_levels"] = {"char": ck, "at": at, "economy": out.get("economy", []), "military": out.get("military", [])}
@@ -4700,18 +4732,13 @@ def _bpos_file():
 
 
 def _char_alias(card=None, name=None):
-    """v475: card name on the characters page -> the name the dashboard knows ("[MTRDllJ21de2105..." -> "IJ21q0210561715")."""
-    import json
-    from common import BASE
-    f = os.path.join(BASE, "char_alias.json")
-    try:
-        d = json.load(open(f, encoding="utf-8"))
-    except Exception:
-        d = {}
+    """v475: card name on the characters page -> the name the dashboard knows ("[MTRDllJ21de2105..." -> "IJ21q0210561715").
+    v481: kept in this server's brain folder."""
+    d = _brain_load("aliases.json", "char_alias.json")
     if card and name and d.get(card) != name:
         d[card] = name
         try:
-            json.dump(d, open(f, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+            _brain_save("aliases.json", d)
         except Exception:
             pass
     return d

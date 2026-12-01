@@ -53,3 +53,8 @@ panel_pause.flag
 mail_state.json
 server_id.txt
 events_today_sent.txt
+# v481: the bot's own memory of one server (buildings, technologies) - never leaves the server
+state/brain/
+city_survey*.json
+research_survey.json
+char_alias.json
