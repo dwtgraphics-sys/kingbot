@@ -675,6 +675,31 @@ def profile_panel_open(img):
         return False
 
 
+_DLG = {"at": 0.0}
+
+
+def _unknown_dialog(img):
+    """v468: a two-button dialog that is not 'Exit the game?' - its words go to the log and its picture to this
+    server's outbox (dialog_confirm.jpg) at most every 30 min, so it can be taught. Nothing is pressed."""
+    if time.time() - _DLG["at"] < 1800:
+        return
+    _DLG["at"] = time.time()
+    try:
+        import smart
+        words = [b[4].strip() for b in smart._ocr_boxes_uncached(img, "dialog_ocr.png", 1.4) if b[4].strip()]
+        log("    dialog texts: " + " | ".join(words)[:300])
+    except Exception:
+        pass
+    try:
+        import cv2, control, server_config
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if ok:
+            folder = os.path.dirname(server_config.path("screen"))
+            control._gh_put_bytes(f"{folder}/dialog_confirm.jpg", control._seal_bytes(buf.tobytes()), "bot: unknown dialog")
+    except Exception:
+        pass
+
+
 def recover_screen(g=None, tries=4):
     """Bring the game back to the plain city/map view: press NO on gem windows, use the BACK arrow,
     else ESC once. Returns True when the screen is clear."""
@@ -730,6 +755,7 @@ def recover_screen(g=None, tries=4):
         if cf and not confirm_alone(img, *cf[0]):        # v322: a two-button dialog - maybe "Exit the game?"
             log(f"  ! a CONFIRM button off-centre at {cf[0][0]:.3f},{cf[0][1]:.3f} (two-button dialog, maybe "
                 "'Exit the game?') - not pressing it")
+            _unknown_dialog(img)                         # v468: its words + picture, to learn which dialog it is
             cf = None
         if cf:
             log("  ! a reward card was open - pressing CONFIRM")
