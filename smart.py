@@ -6979,6 +6979,11 @@ def _match_char(cards, name, kingdom=""):
         best = max(pool, key=lambda c: difflib.SequenceMatcher(None, nm, clean(c["name"])).ratio(), default=None)
         if best and difflib.SequenceMatcher(None, nm, clean(best["name"])).ratio() >= 0.7:
             want = [best]
+    if not want and kd:                  # v474: the name changed on the card (an alliance tag in front, cut with "...")
+        same = [c for c in cards if kd in clean(c["kingdom"])]      # - the only character of that kingdom is the one
+        if len(same) == 1:
+            log(f"    characters: '{name}' is listed as '{same[0]['name']}' now - matched by its kingdom {kingdom}")
+            want = same
     return want
 
 
