@@ -3543,7 +3543,8 @@ def troop_bubbles(img):
                 continue
             wf = a / float(w * h)
             sf = shield[y:y + h, x:x + w].sum() / 255.0 / (w * h)
-            if 0.25 <= wf <= 0.46 and sf >= 0.09 and not any(abs(cx - ox) < 0.03 and abs(cy - oy) < 0.05 for _, ox, oy in out):
+            gf = gold[y:y + h, x:x + w].sum() / 255.0 / (w * h)     # v445: the shield has a thin gold edge
+            if 0.25 <= wf <= 0.46 and sf >= 0.06 and gf >= 0.05 and not any(abs(cx - ox) < 0.03 and abs(cy - oy) < 0.05 for _, ox, oy in out):
                 out.append((sf + wf, cx, cy - 0.012))            # the shield sits a little above the box centre
     except Exception:
         pass
