@@ -2664,16 +2664,18 @@ def captcha_visible(g, force=False):
     CAPTCHA_SCAN[1] = now
     try:
         h, w = img.shape[:2]
-        txt = " ".join(_ocr_lines(img[int(0.12 * h):int(0.55 * h), int(0.25 * w):int(0.75 * w)], "captcha_ocr.png", scale=1.6))
+        txt = " ".join(_ocr_lines(img[int(0.12 * h):int(0.72 * h), int(0.25 * w):int(0.75 * w)], "captcha_ocr.png", scale=1.6))
+        # v469: down to 0.72 - the maintenance announcement's "Time remaining" line sits at 0.61
     except Exception:
         return False
     if _re.search(r"another device|other device|logged in elsewhere|account.{0,20}(?:logged|signed) in", txt, _re.I):
         log(f"  relogin: 'another device' on screen {txt[:100]!r}")
         RELOGIN[0] = now                                     # GUIDE-13: handled by bot.relogin_wait
         return False
-    if _re.search(r"network|connection|reconnect|disconnect|maintenance|unable to connect|server is busy|time.?out", txt, _re.I):
+    if _re.search(r"network|connection|reconnect|disconnect|maintenance|unable to connect|server is busy|time.?out|"
+                  r"shutting down the servers|servers are offline", txt, _re.I):
         log(f"  network: disconnect / maintenance dialog {txt[:100]!r}")
-        NETDROP[0], NETDROP[1] = now, txt[:160]             # TASK-20: handled by bot.netdrop_wait (backoff)
+        NETDROP[0], NETDROP[1] = now, txt[:600]             # TASK-20: handled by bot.netdrop_wait (backoff)
         return False
     hits = _re.findall(r"verif\w*|captcha|human|robot|puzzle|slide to|security check", txt, _re.I)
     if len(set(x.lower()[:6] for x in hits)) >= 2 or _re.search(r"verification|captcha", txt, _re.I):
