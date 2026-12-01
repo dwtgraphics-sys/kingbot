@@ -1738,6 +1738,34 @@ def _research_file():
     return os.path.join(BASE, "research_survey.json")
 
 
+TECH_NAMES = (
+    "Quarrying", "Irrigation", "Handcart", "Masonry", "Handsaw", "Sickle", "Chisel", "Metallurgy", "Writing", "Wheel", "Jewelry",
+    "Placer Mining", "Multilayer Structure", "Metalworking", "Plow", "Sawmill", "Scythe", "Engineering", "Mathematics", "Whipsaw",
+    "Stone Saw", "Open-pit Quarry", "Carriage", "Machinery", "Coinage", "Shaft Mining", "Cutting & Polishing",
+    "Military Discipline", "Swordsman", "Bowman", "Light Cavalry", "Arcuballista", "Iron Working", "Improved Fletching",
+    "Horsemanship", "Flaming Projectile", "Buckler", "Spearman", "Tracking", "Leather Armor", "Composite Bowman", "Scale Armor",
+    "Heavy Cavalry", "Pathfinding", "Enhanced Axle", "Combat Tactics", "Camouflage", "Defensive Formation", "Herbal Medicine",
+    "Mangonel", "Long Swordsman", "Chu-Ko-Nu", "Cartography", "Knight", "Ballista", "Wootz Steel", "Scutum", "Bodkin Arrows",
+    "Pavise", "Medical Corps", "Stirrups", "Plate Armor", "Ballistics", "Heavy Frame", "Encampment", "Trebuchet")
+
+
+def _tech_name(nm):
+    """OCR slips ("Ptow", "M%hinery", "Heavy Cav airy", "tilayer") -> the known technology name."""
+    import difflib
+    k = re.sub(r"[^a-z]", "", nm.lower())
+    keys = {re.sub(r"[^a-z]", "", t.lower()): t for t in TECH_NAMES}
+    if k in keys:
+        return keys[k]
+    m = difflib.get_close_matches(k, list(keys), n=1, cutoff=0.62)
+    if m:
+        return keys[m[0]]
+    if len(k) >= 5:
+        sub = [t for kk, t in keys.items() if k in kk]
+        if len(sub) == 1:
+            return sub[0]
+    return nm
+
+
 def survey_research(g, sleep, force=False):
     """Open the Academy's technology tree (Queue Overview -> Tech Research -> the flask button), walk both tabs page
     by page and read every technology's NAME and LEVEL ("4/10" on its bar). Nothing is researched: no node is
@@ -1799,6 +1827,7 @@ def survey_research(g, sleep, force=False):
                 nm = re.sub(r"\s+", " ", nm)[:40]
                 if len(re.sub(r"[^A-Za-z]", "", nm)) < 3:
                     continue
+                nm = _tech_name(nm)
                 lv = mx = None
                 for th in (170, 140, 120):
                     rd = bar_digits.read_text(crop[max(0, by - 3):by + bh + 3, max(0, bx - 4):bx + bw + 4], 0.60, th)
