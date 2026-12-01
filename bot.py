@@ -510,7 +510,7 @@ def _net_dialog_button(g):
         h, w = img.shape[:2]
         y0 = int(0.45 * h)
         for x1, y1, x2, y2, t in smart._ocr_boxes(img[y0:int(0.85 * h), int(0.2 * w):int(0.8 * w)], "net_btn.png", 1.6):
-            if re.search(r"^(retry|reconnect|confirm|ok|try again|re-?login|refresh)$", t.strip(), re.I):
+            if re.search(r"^(retry|reconnect|confirm|ok|try again|re-?login|refresh|enter)$", t.strip(), re.I):
                 return ((int(0.2 * w) + (x1 + x2) / 2) / w, (y0 + (y1 + y2) / 2) / h)
     except Exception:
         pass
@@ -535,7 +535,7 @@ def netdrop_wait(g):
         if maint:                                            # v469: server maintenance - wait out the time the game
             m = re.search(r"remaining\W*(\d{1,2}):(\d{2}):(\d{2})", smart.NETDROP[1] or "", re.I)   # shows, then REFRESH
             left = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) if m else 0
-            wait = min(6 * 3600, left + 60) if left else 600
+            wait = min(6 * 3600, left + 60) if left else (5 if m else 600)   # v472: 00:00:00 -> ENTER at once
             lvl = 0                                          # maintenance is not a failing network: never a client restart
         log(f"! Network drop{' (maintenance)' if maint else ''} - waiting {wait} s before retrying (level {lvl + 1}/{len(NET_BACKOFF)})")
         if lvl == 0:
