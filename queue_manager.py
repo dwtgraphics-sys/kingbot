@@ -1123,6 +1123,24 @@ def glowing_button(g, img=None):
     return best if score > 0.06 else None
 
 
+def menu_buttons(g, img=None):
+    """v444: the white six-sided buttons under a selected building (Info, Upgrade, Train...) -> [(x, y)] left to right."""
+    import cv2
+    img = g.screenshot() if img is None else img
+    h, w = img.shape[:2]
+    k = w / 941.0
+    _x, yr = rel(g, 0, BTN_DY, img)
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (0, 0, 200), (180, 60, 255))
+    n, _lab, st, ce = cv2.connectedComponentsWithStats(m)
+    out = []
+    for i in range(1, n):
+        bw, bh = st[i][2], st[i][3]
+        if 40 * k <= bw <= 70 * k and 44 * k <= bh <= 74 * k and abs(ce[i][1] / h - yr) < 0.07 and 0.25 < ce[i][0] / w < 0.80:
+            out.append((float(ce[i][0]) / w, float(ce[i][1]) / h))
+    return sorted(out)
+
+
 def press_row_action(g, sleep, section, match=None, words=None):
     """Queue Overview row -> the building -> its glowing action button. True when a window opened."""
     if not tap_row(g, sleep, section, words=words, match=match):
@@ -1134,6 +1152,11 @@ def press_row_action(g, sleep, section, match=None, words=None):
         spot = glowing_button(g, img)
         if spot:
             break
+    if not spot:                             # v444: no glowing ring (HJDF: Info / Upgrade / Train, none lit) - the old
+        btns = menu_buttons(g, img)          # fixed spot fell BETWEEN two buttons. The action is the right-most one.
+        if btns:
+            spot = btns[-1]
+            log(f"    queue_manager: no glowing button - pressing the right-most of {len(btns)} menu button(s)")
     spot = spot or rel(g, 35, BTN_DY, img)
     g.click_rel(*spot)
     sleep(2.5)

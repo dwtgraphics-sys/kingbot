@@ -3527,6 +3527,26 @@ def troop_bubbles(img):
         w_ = (white[y0:y1, x0:x1].sum() - white[y:y + h, x:x + w].sum()) / 255 / area
         if g_ >= 0.10 and w_ >= 0.18:
             out.append((g_ + w_, cx, cy))
+    # v444 (owner: finished infantry / archers / siege were never collected): the bubble really holds a small
+    # SHIELD with the unit on it - green for low tiers, blue / purple for high ones - and no gold square. Found by
+    # the white bubble itself (33x30 px at 946 wide, a third of it white) with a green / blue / purple shield inside.
+    try:
+        whb = cv2.inRange(hsv, (0, 0, 205), (180, 45, 255))
+        shield = cv2.inRange(hsv, (40, 90, 90), (85, 255, 255)) | cv2.inRange(hsv, (98, 110, 90), (165, 255, 255))
+        n, _lab, st, _ce = cv2.connectedComponentsWithStats(whb, connectivity=8)
+        for i in range(1, n):
+            x, y, w, h, a = [int(v) for v in st[i]]
+            if not (0.0325 * W <= w <= 0.039 * W and 0.78 <= h / w <= 1.02):
+                continue
+            cx, cy = (x + w / 2) / W, (y + h / 2) / H
+            if (cx < 0.19 and cy < 0.9) or cy < 0.13 or cy > 0.93 or (cx > 0.66 and cy > 0.84):
+                continue
+            wf = a / float(w * h)
+            sf = shield[y:y + h, x:x + w].sum() / 255.0 / (w * h)
+            if 0.25 <= wf <= 0.46 and sf >= 0.09 and not any(abs(cx - ox) < 0.03 and abs(cy - oy) < 0.05 for _, ox, oy in out):
+                out.append((sf + wf, cx, cy - 0.012))            # the shield sits a little above the box centre
+    except Exception:
+        pass
     return [(x, y) for _, x, y in sorted(out, reverse=True)]
 
 
