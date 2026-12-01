@@ -1482,7 +1482,7 @@ SURVEY_DAYS = 7
 
 def _survey_file():
     from common import BASE
-    return os.path.join(BASE, "city_survey.json")
+    return os.path.join(BASE, "city_survey_v2.json")   # v476: the first file mixed two characters
 
 
 def _survey_load():
