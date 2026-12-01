@@ -532,6 +532,38 @@ def screen_is_clear(g=None):
                                                           ("hud_space_city", 0.85), ("hud_space_map", 0.85)))
 
 
+def _x_mark(img):
+    """v460: an X-shaped close mark near the top-right of an open window, on a dimmed screen -> (x, y) or None.
+    Shape only (two crossing strokes), so the colour of the window does not matter."""
+    try:
+        import cv2, numpy as np
+        h, w = img.shape[:2]
+        if img[int(.82 * h):int(.97 * h), int(.03 * w):int(.15 * w)].mean() > 70:      # the city is not dimmed
+            return None
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        rx0, ry0, rx1, ry1 = int(.55 * w), int(.08 * h), int(.90 * w), int(.36 * h)
+        crop = gray[ry0:ry1, rx0:rx1]
+        best = None
+        for inv in (0, 1):
+            th = cv2.adaptiveThreshold(crop, 255, cv2.ADAPTIVE_THRESH_MEAN_C,
+                                       cv2.THRESH_BINARY_INV if inv else cv2.THRESH_BINARY, 21, 12 if inv else -12)
+            n, lab, st, _ce = cv2.connectedComponentsWithStats(th, connectivity=8)
+            for i in range(1, n):
+                x, y, bw, bh, a = [int(v) for v in st[i]]
+                if not (0.011 * w <= bw <= 0.028 * w and 0.75 <= bh / bw <= 1.3) or not 0.18 <= a / float(bw * bh) <= 0.55:
+                    continue
+                ys, xs = np.where(lab[y:y + bh, x:x + bw] == i)
+                u, v = xs / float(bw - 1), ys / float(bh - 1)
+                sc = float((np.minimum(abs(u - v), abs(u + v - 1)) < 0.17).mean())
+                parts = [((u < .35) & (v < .35)).any(), ((u > .65) & (v < .35)).any(), ((u < .35) & (v > .65)).any(),
+                         ((u > .65) & (v > .65)).any(), ((abs(u - .5) < .15) & (abs(v - .5) < .15)).any()]
+                if sc >= 0.80 and all(parts) and (best is None or sc > best[0]):
+                    best = (sc, (rx0 + x + bw / 2.0) / w, (ry0 + y + bh / 2.0) / h)
+        return (best[1], best[2]) if best else None
+    except Exception:
+        return None
+
+
 def shop_offer(img):
     """v457: the game's paid bundle popup - every one has the same frame: an orange PRICE button in the middle of
     its lower edge, the X at its top-right corner, the city dimmed behind. The price button is never pressed."""
@@ -760,6 +792,10 @@ def recover_screen(g=None, tries=4):
         if xb:
             log("  ! a window was left open - pressing X")
             g._click_absolute(*xb[0])
+        elif _x_mark(img):                                    # v460: a window with an unusual X (the brown scroll
+            xm = _x_mark(img)                                  # "History of Kingdom") - BACK was "pressed" forever
+            log(f"  ! a window was left open - pressing its X mark at {xm[0]:.3f},{xm[1]:.3f}")
+            g.click_rel(*xm)
         elif back:
             log("  ! a window was left open - pressing BACK")
             g._click_absolute(*back[0])
