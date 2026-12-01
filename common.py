@@ -508,6 +508,18 @@ def close_gem_dialogs(g=None):
             else:
                 log("  the 'spend gems' window was closed with " + closed_by + " (nothing was spent)")
             continue
+        try:                                                 # v477: "Quit current mission?" (leaving Sunset Canyon's
+            import smart as _sm, re as _re                   # battle screen with BACK) is not a gem window. NO kept the
+            hh, ww = img.shape[:2]                           # bot inside for ever (BACK -> NO -> BACK ...). Only this
+            body = " ".join(_sm._ocr_lines(img[int(0.36 * hh):int(0.58 * hh), int(0.30 * ww):int(0.70 * ww)],   # sentence gets YES.
+                                           "notice_body.png", scale=2.0)).lower()
+            if _re.search(r"quit\s+current\s+mission", body):
+                yes = (no[0][0] - 0.183, no[0][1])
+                log("  notice 'Quit current mission?' - pressing YES (leaving the battle screen)")
+                g._click_absolute(*yes); time.sleep(2.0)
+                continue
+        except Exception:
+            pass
         g._click_absolute(*no[0])
         log("! SAFETY: a 'spend gems' window was open - pressed NO (nothing was spent)")
         time.sleep(1.5)
