@@ -2379,8 +2379,8 @@ def one_round(settings):
         sleep(t.get("pause_after", 3))
 
 
-QM_REPLACED = {"train", "train_troops", "heal", "build_upgrade", "research", "alliance_tech", "materials", "scout",
-               "read_queues"}
+QM_REPLACED = {"train", "train_troops", "heal", "build_upgrade", "alliance_tech", "materials", "scout",
+               "read_queues"}                                # v446 (owner): research is a task of its own again
 
 
 def queue_tasks(tasks):
@@ -2396,7 +2396,7 @@ def queue_tasks(tasks):
     tr = old.get("train") or old.get("train_troops") or {}
     qm = {"routine": "queue_manager", "enabled": True,
           "train": on("train") or on("train_troops"), "heal": on("heal"), "build": on("build_upgrade"),
-          "research": on("research"), "donate": on("alliance_tech", True), "materials": on("materials"),
+          "research": False, "donate": on("alliance_tech", True), "materials": on("materials"),
           "scout": on("scout"), "donate_min": 10,
           "inf_tier": tr.get("inf_tier", "4"), "arch_tier": tr.get("arch_tier", "4"),
           "cav_tier": tr.get("cav_tier", "4"), "siege_tier": tr.get("siege_tier", "4"),

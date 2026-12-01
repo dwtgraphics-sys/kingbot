@@ -5681,6 +5681,14 @@ def research(g, sleep, focus="balanced", speedups=False, use_bag=False):
     import control
     if any(q.get("kind") == "res" and not q.get("done") for q in control.CITY.get("queues", [])):
         log("  - research: a research is already running"); return True
+    try:                                                     # v446: research is a task of its own - the Queue Overview
+        import queue_manager as _qm, time as _t              # reading knows when the Academy is busy
+        _r = ((_qm.LAST.get("qm") or {}).get("research") or [None])[0]
+        if _r and _r.get("state") == "busy" and (_r.get("end") or 0) > _t.time():
+            log(f"  - research: the Academy is busy ({_r.get('job') or 'research'}) for {int((_r['end'] - _t.time()) / 60)} more minute(s)")
+            return True
+    except Exception:
+        pass
     if not queue_goto(g, sleep, "res") and not _queue_card(g, sleep, 0.585):
         log("  ! research: the Queue Overview did not open"); recover_screen(g); return True
     try:                                                 # v204: row -> Academy selected -> its glowing Research button
@@ -5717,6 +5725,11 @@ def research(g, sleep, focus="balanced", speedups=False, use_bag=False):
                 return True
             recover_screen(g); sleep(1)
             return True
+        else:                                                # v446: no RESEARCH button - a small blue GO means a
+            rg = cv2.cvtColor(img0[int(0.64 * h0):int(0.73 * h0), int(0.47 * w0):int(0.62 * w0)], cv2.COLOR_BGR2HSV)   # requirement
+            if cv2.inRange(rg, (88, 150, 180), (105, 255, 255)).mean() / 255.0 > 0.08:
+                log("  - research: the technology the game suggests needs a building upgraded first (GO) - "
+                    "looking for another technology in the tree")
     except Exception as e:
         log(f"    ! research: suggested technology: {e!r}")
     tab = focus
