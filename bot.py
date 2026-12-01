@@ -2697,6 +2697,10 @@ def main():
             if smart.conduct_stopped():                      # URGENT-02: Conduct at or below the safety limit
                 conduct_stop_wait()
                 continue
+            try:
+                smart.survey_restore()                          # v464: this character's saved buildings for the dashboard
+            except Exception:
+                pass
             log(f"Round started (settings from {source}).")
             RUN_NOW[0] = False
             try:

@@ -1559,6 +1559,21 @@ def _survey_kind(name):
     return re.sub(r"[^a-z0-9]+", "_", n).strip("_")[:30]
 
 
+def survey_restore():
+    """v464: after a bot restart the dashboard still shows the saved buildings of the character the bot is on."""
+    try:
+        import control
+        ck = _char_key()
+        old = _survey_load().get(ck) or {}
+        cur = control.CITY.get("buildings") or {}
+        if old.get("list") and (cur.get("char") != ck or cur.get("at") != old.get("at")):
+            control.CITY["buildings"] = {"char": ck, "at": old.get("at", ""), "list": old["list"]}
+        elif not old.get("list") and cur.get("char") not in (None, ck):
+            control.CITY.pop("buildings", None)              # never the previous character's city
+    except Exception:
+        pass
+
+
 def survey_city(g, sleep, force=False):
     """Tap a grid over the city; every tap that selects a building shows its blue ribbon with the NAME and the
     LEVEL under it. The list (name, level, place) is kept per character, sent to the dashboard, and the places of
