@@ -5477,7 +5477,7 @@ def _use_speedups(g, sleep, kind):
     Same rules as fast training: one item per call, speedup items only, and any "spend gems"
     window is refused. When the speedup window is not recognised nothing else is clicked.
     """
-    n = _training_speedup(g, sleep, kind)
+    n = _training_speedup(g, sleep, kind, max_items=6)       # v452: up to 6 items a visit (one 15-minute item changed little)
     if n:
         log(f"    {kind}: used {n} speedup item(s)")
     else:
