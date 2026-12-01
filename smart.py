@@ -1584,9 +1584,14 @@ def _survey_level(g, sleep, img, r, txt=""):
 SURVEY_NO_LEVEL = ("Builder's Hut", "Shop", "Courier Station", "Lyceum of Wisdom", "Monument", "Road", "Bulletin Board")
 
 
+SURVEY_SKIP = ("elm", "maple", "oak", "pine", "tree", "bush", "willow", "birch", "palm", "cypress", "bamboo", "flower", "lamp")
+
+
 def _survey_name(name):
     """OCR slips ("City Hau", "Lumber Mitt") -> the nearest known building name."""
     import difflib
+    if name.strip().lower() in ("watt", "wail", "wali", "walt"):
+        return "Wall"
     m = difflib.get_close_matches(name.strip(), SURVEY_NAMES, n=1, cutoff=0.72)
     return m[0] if m else name.strip()
 
@@ -1691,6 +1696,8 @@ def survey_city(g, sleep, force=False):
                 pass
             continue
         name = _survey_name(name)
+        if name.strip().lower() in SURVEY_SKIP:              # a tree is not a building
+            continue
         if any(abs(b["rx"] - (r[0] + r[2]) / 2 / w) < 0.035 and abs(b["ry"] - (r[1] + r[3]) / 2 / h) < 0.035
                and (b.get("level") is not None or b["name"] in SURVEY_NO_LEVEL) for b in found):
             continue                                         # this building is already read
@@ -1812,9 +1819,18 @@ def survey_research(g, sleep, force=False):
         log("  ! research survey: the Tech Research row was not found"); recover_screen(g); return False
     sleep(2.5)
     btns = _qm.menu_buttons(g)
-    if not btns:
-        log("  ! research survey: the Academy's buttons did not show"); recover_screen(g); return False
-    g.click_rel(*btns[-1]); sleep(3.0)                       # the flask is the right-most button (busy or idle)
+    if btns:
+        g.click_rel(*btns[-1]); sleep(3.0)                   # the flask is the right-most button (busy or idle)
+    else:                                                    # v479: an idle Academy shows its Research button glowing
+        try:
+            cv2.imwrite(os.path.join(BASE, "claude_out", "rs_after_tap.png"), g.screenshot())
+        except Exception:
+            pass
+        glow = _qm.glowing_button(g)
+        if glow:
+            g.click_rel(*glow); sleep(3.0)
+        else:
+            log("    research survey: no Academy button seen - going on in case its window is already open")
     img = g.screenshot()
     h, w = img.shape[:2]
     x = g.find_image("btn_x", 0.8, img=img)
