@@ -1538,6 +1538,19 @@ def _on_bubble(img, x, y):
         return False
 
 
+SURVEY_NAMES = ("City Hall", "Castle", "Academy", "Alliance Center", "Archery Range", "Barracks", "Stable", "Siege Workshop",
+                "Hospital", "Tavern", "Blacksmith", "Scout Camp", "Storehouse", "Trading Post", "Builder's Hut", "Shop",
+                "Courier Station", "Lyceum of Wisdom", "Monument", "Farm", "Lumber Mill", "Quarry", "Goldmine", "Wall",
+                "Watchtower", "Embassy", "Market", "Bulletin Board", "Road")
+
+
+def _survey_name(name):
+    """OCR slips ("City Hau", "Lumber Mitt") -> the nearest known building name."""
+    import difflib
+    m = difflib.get_close_matches(name.strip(), SURVEY_NAMES, n=1, cutoff=0.72)
+    return m[0] if m else name.strip()
+
+
 def _survey_kind(name):
     n = _norm_text(name)
     for kind, words in BUILDING_WORDS.items():
@@ -1600,13 +1613,18 @@ def survey_city(g, sleep, force=False):
         lines = _ocr_lines(crop, "survey_ocr.png", scale=3.0)
         txt = " | ".join(lines)
         lm = re.search(r"(?:level|lvl|lv|evel)\W{0,3}(\d{1,2})", txt, re.I)
-        if not lm:                                           # the small "Level 13" under the ribbon, read on its own
-            try:
-                ln = img[r[3]:min(h, r[3] + int(0.042 * h)), max(0, r[0] + 10):min(w, r[2] - 10)]
+        if not lm:                                           # v463: the small "Level 13" sits ON the ribbon's lower
+            try:                                             # edge (4 px above it to 10 px below) - the first second
+                cxr = (r[0] + r[2]) // 2                     # pass looked under it and read scenery
+                ln = img[max(0, r[3] - 5):min(h, r[3] + 12), max(0, cxr - 58):min(w, cxr + 58)]
                 g2 = cv2.cvtColor(ln, cv2.COLOR_BGR2GRAY)
-                g2 = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(2, 4)).apply(g2)
-                t2 = " ".join(_ocr_lines(cv2.cvtColor(255 - g2, cv2.COLOR_GRAY2BGR), "survey_lvl.png", scale=5.0))
-                lm = re.search(r"(?:level|lvl|lv|evel|eve[il1])\W{0,3}(\d{1,2})", t2, re.I) or re.search(r"\b(\d{1,2})\s*$", t2.strip())
+                tries = [ln, cv2.cvtColor(255 - cv2.createCLAHE(clipLimit=3.0, tileGridSize=(2, 4)).apply(g2), cv2.COLOR_GRAY2BGR)]
+                for ti, tim in enumerate(tries):
+                    t2 = " ".join(_ocr_lines(tim, "survey_lvl%d.png" % ti, scale=6.0))
+                    lm = re.search(r"(?:level|lvl|lv|evel|eve[il1]|leve)\W{0,3}(\d{1,2})\b", t2, re.I) \
+                        or re.search(r"[A-Za-z]{3,}\W{0,3}(\d{1,2})\s*$", t2.strip())
+                    if lm:
+                        break
             except Exception:
                 pass
         name = next((l.strip() for l in lines if re.search(r"[A-Za-z\u0600-\u06ff]{3,}", l)
@@ -1619,6 +1637,7 @@ def survey_city(g, sleep, force=False):
             except Exception:
                 pass
             continue
+        name = _survey_name(name)
         lvl = int(lm.group(1)) if lm and 1 <= int(lm.group(1)) <= 25 else None
         if lvl is None:
             try:
