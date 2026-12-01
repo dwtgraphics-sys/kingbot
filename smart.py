@@ -1771,7 +1771,12 @@ def _training_speedup(g, sleep, name, max_items=1):
             except Exception as e:
                 log(f"    ! speedups: {name}: rows not read ({e!r}) - nothing used")
                 break
-        if use and os.path.exists(os.path.join(BASE, "claude_out", "speedup_dry.flag")):
+        _dry = False
+        try:
+            _dry = open(os.path.join(BASE, "claude_out", "speedup_dry.flag")).read().strip() == "dry"
+        except Exception:
+            pass
+        if use and _dry:
             log(f"    speedups: {name}: test mode - the window was photographed, nothing used (USE seen at {use[0][0]:.3f},{use[0][1]:.3f})")
             break
         if not use:
