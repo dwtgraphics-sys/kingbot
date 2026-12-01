@@ -1544,6 +1544,43 @@ SURVEY_NAMES = ("City Hall", "Castle", "Academy", "Alliance Center", "Archery Ra
                 "Watchtower", "Embassy", "Market", "Bulletin Board", "Road")
 
 
+def _survey_level(g, sleep, img, r, txt=""):
+    """The "Level 13" line on the ribbon's lower edge, read several ways on two frames -> the value most reads agree
+    on (at least two), else None."""
+    import cv2
+    pat = r"(?:level|lvl|lv|evel|eve[il1]|leve)\W{0,3}(\d{1,2})\b"
+    votes = {}
+
+    def add(t):
+        m = re.search(pat, t, re.I) or re.search(r"[A-Za-z]{3,}\W{0,3}(\d{1,2})\s*$", t.strip())
+        if m and 1 <= int(m.group(1)) <= 25:
+            votes[int(m.group(1))] = votes.get(int(m.group(1)), 0) + 1
+
+    add(txt)
+    frames = [img]
+    for fi in range(2):
+        im = frames[-1]
+        h, w = im.shape[:2]
+        cxr = (r[0] + r[2]) // 2
+        for pad in (0, 2):
+            ln = im[max(0, r[3] - 5 - pad):min(h, r[3] + 12 + pad), max(0, cxr - 58):min(w, cxr + 58)]
+            g2 = cv2.cvtColor(ln, cv2.COLOR_BGR2GRAY)
+            cl = cv2.cvtColor(255 - cv2.createCLAHE(clipLimit=3.0, tileGridSize=(2, 4)).apply(g2), cv2.COLOR_GRAY2BGR)
+            for vi, (tim, sc) in enumerate(((ln, 6.0), (ln, 8.0), (cl, 6.0))):
+                try:
+                    add(" ".join(_ocr_lines(tim, "survey_lvl.png", scale=sc)))
+                except Exception:
+                    pass
+        best = max(votes.items(), key=lambda kv: kv[1]) if votes else None
+        if best and best[1] >= 3 and best[1] >= 0.6 * sum(votes.values()):
+            return best[0]
+        if fi == 0:
+            sleep(0.6)
+            frames.append(g.screenshot())
+    best = max(votes.items(), key=lambda kv: kv[1]) if votes else None
+    return best[0] if best and best[1] >= 2 and best[1] > 0.5 * sum(votes.values()) else None
+
+
 SURVEY_NO_LEVEL = ("Builder's Hut", "Shop", "Courier Station", "Lyceum of Wisdom", "Monument", "Road", "Bulletin Board")
 
 
@@ -1643,21 +1680,6 @@ def survey_city(g, sleep, force=False):
         crop = img[max(0, r[1] - 4):min(h, r[3] + int(0.045 * h)), max(0, r[0] - 12):min(w, r[2] + 12)]
         lines = _ocr_lines(crop, "survey_ocr.png", scale=3.0)
         txt = " | ".join(lines)
-        lm = re.search(r"(?:level|lvl|lv|evel)\W{0,3}(\d{1,2})", txt, re.I)
-        if not lm:                                           # v463: the small "Level 13" sits ON the ribbon's lower
-            try:                                             # edge (4 px above it to 10 px below) - the first second
-                cxr = (r[0] + r[2]) // 2                     # pass looked under it and read scenery
-                ln = img[max(0, r[3] - 5):min(h, r[3] + 12), max(0, cxr - 58):min(w, cxr + 58)]
-                g2 = cv2.cvtColor(ln, cv2.COLOR_BGR2GRAY)
-                tries = [ln, cv2.cvtColor(255 - cv2.createCLAHE(clipLimit=3.0, tileGridSize=(2, 4)).apply(g2), cv2.COLOR_GRAY2BGR)]
-                for ti, tim in enumerate(tries):
-                    t2 = " ".join(_ocr_lines(tim, "survey_lvl%d.png" % ti, scale=6.0))
-                    lm = re.search(r"(?:level|lvl|lv|evel|eve[il1]|leve)\W{0,3}(\d{1,2})\b", t2, re.I) \
-                        or re.search(r"[A-Za-z]{3,}\W{0,3}(\d{1,2})\s*$", t2.strip())
-                    if lm:
-                        break
-            except Exception:
-                pass
         name = next((l.strip() for l in lines if re.search(r"[A-Za-z\u0600-\u06ff]{3,}", l)
                      and not re.match(r"\W*(level|lvl|lv)\b", l.strip(), re.I)), "")
         name = re.sub(r"\s*(level|lvl)\W*\d*\s*$", "", name, flags=re.I).strip(" |-")
@@ -1669,21 +1691,12 @@ def survey_city(g, sleep, force=False):
                 pass
             continue
         name = _survey_name(name)
-        if not lm and name not in SURVEY_NO_LEVEL:           # v465: once more on a fresh frame (the label fades in)
-            try:
-                sleep(0.7)
-                im3 = g.screenshot()
-                cxr = (r[0] + r[2]) // 2
-                for sc3, pad in ((6.0, 0), (8.0, 2)):
-                    ln = im3[max(0, r[3] - 5 - pad):min(h, r[3] + 12 + pad), max(0, cxr - 58):min(w, cxr + 58)]
-                    t3 = " ".join(_ocr_lines(ln, "survey_lvl3.png", scale=sc3))
-                    lm = re.search(r"(?:level|lvl|lv|evel|eve[il1]|leve)\W{0,3}(\d{1,2})\b", t3, re.I) \
-                        or re.search(r"[A-Za-z]{3,}\W{0,3}(\d{1,2})\s*$", t3.strip())
-                    if lm:
-                        break
-            except Exception:
-                pass
-        lvl = int(lm.group(1)) if lm and 1 <= int(lm.group(1)) <= 25 else None
+        if any(abs(b["rx"] - (r[0] + r[2]) / 2 / w) < 0.035 and abs(b["ry"] - (r[1] + r[3]) / 2 / h) < 0.035
+               and (b.get("level") is not None or b["name"] in SURVEY_NO_LEVEL) for b in found):
+            continue                                         # this building is already read
+        lvl = None
+        if name not in SURVEY_NO_LEVEL:                      # v469: one OCR read was a coin toss (13 / 15, 17 / 18, or
+            lvl = _survey_level(g, sleep, img, r, txt)       # nothing) - several reads of the level line, majority wins
         if lvl is None:
             try:
                 if len(os.listdir(dbg)) < 80:
@@ -1705,6 +1718,12 @@ def survey_city(g, sleep, force=False):
     except Exception:
         pass
     lst = [{k2: v for k2, v in b.items() if k2 not in ("rx", "ry")} for b in found]
+    for b in lst:                                            # v469: a level not read this time is kept from the last
+        if b.get("level") is None:                           # survey (same building at the same place)
+            pb = next((o for o in (old.get("list") or []) if o.get("name") == b["name"] and o.get("level")
+                       and abs(o.get("x", 9) - b["x"]) < 0.09 and abs(o.get("y", 9) - b["y"]) < 0.10), None)
+            if pb:
+                b["level"] = pb["level"]
     lst.sort(key=lambda b: (b["kind"], -(b["level"] or 0)))
     if not lst:
         log("  ! city survey: no building name was read"); return False
