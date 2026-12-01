@@ -819,6 +819,11 @@ def recover_screen(g=None, tries=4):
                 log("  ! a shop offer was open - closing it with its X (nothing bought)")   # pressed, never the price
                 g.click_rel(*ox[0]); time.sleep(2)
                 continue
+            cx = g.find_image("btn_x_chronicle", 0.85, img=img)   # v466: "History of Kingdom" (kingdom chronicle)
+            if cx and 0.70 < cx[0][0] < 0.90 and cx[0][1] < 0.35:   # - a parchment scroll whose X is a faint
+                log("  ! the kingdom history (chronicle) was open - closing it with its X")   # brown cross
+                g.click_rel(*cx[0]); time.sleep(2)
+                continue
             if shop_offer(img):                                # v457: any offer of this kind ("Muster the Men - EUR 4.99")
                 log("  ! a shop offer (orange price button) was open - closing it with its X (nothing bought)")
                 g.click_rel(0.758, 0.232); time.sleep(2)
