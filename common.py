@@ -532,6 +532,20 @@ def screen_is_clear(g=None):
                                                           ("hud_space_city", 0.85), ("hud_space_map", 0.85)))
 
 
+def shop_offer(img):
+    """v457: the game's paid bundle popup - every one has the same frame: an orange PRICE button in the middle of
+    its lower edge, the X at its top-right corner, the city dimmed behind. The price button is never pressed."""
+    try:
+        import cv2
+        h, w = img.shape[:2]
+        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+        o = cv2.inRange(hsv, (10, 150, 200), (28, 255, 255))[int(.70 * h):int(.755 * h), int(.455 * w):int(.545 * w)].mean() / 255.0
+        dim = img[int(.82 * h):int(.97 * h), int(.03 * w):int(.15 * w)].mean()
+        return o > 0.55 and dim < 70
+    except Exception:
+        return False
+
+
 def welcome_back(g=None, img=None):
     """v453 (owner): a character left for a long time opens with a letter - "Dearest Governor ... return gifts" in a
     red envelope with a golden "Welcome Back" in the middle. There is no X: the gifts are taken by pressing the
@@ -768,6 +782,10 @@ def recover_screen(g=None, tries=4):
             if ox and ox[0][1] < 0.45 and ox[0][0] > 0.55:      # small dark X at its top-right corner; only that X is
                 log("  ! a shop offer was open - closing it with its X (nothing bought)")   # pressed, never the price
                 g.click_rel(*ox[0]); time.sleep(2)
+                continue
+            if shop_offer(img):                                # v457: any offer of this kind ("Muster the Men - EUR 4.99")
+                log("  ! a shop offer (orange price button) was open - closing it with its X (nothing bought)")
+                g.click_rel(0.758, 0.232); time.sleep(2)
                 continue
             if i == 0:
                 # v296: no ESC any more - on this game ESC on the plain view opens "Exit the game?" and a
