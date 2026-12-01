@@ -1513,8 +1513,12 @@ def _ribbons(img):
 
 def _city_strict(g, img):
     """Both city HUD pictures at a strict score: the three-line queue button AND the build hammer."""
-    try:
-        return bool(g.find_image("queue_btn", 0.80, img=img)) and bool(g.find_image("city_build_icon", 0.80, img=img))
+    try:                                                     # v462: + the row of round blue buttons at the bottom right
+        import cv2                                           # (gone in every window; the pictures alone were too strict)
+        h, w = img.shape[:2]
+        hsv = cv2.cvtColor(img[int(.92 * h):int(.99 * h), int(.69 * w):int(.93 * w)], cv2.COLOR_BGR2HSV)
+        blue = cv2.inRange(hsv, (95, 90, 150), (120, 255, 255)).mean() / 255.0
+        return 0.10 <= blue <= 0.40 and _in_city(g, img=img)
     except Exception:
         return False
 
