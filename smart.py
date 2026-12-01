@@ -1750,6 +1750,27 @@ def _training_speedup(g, sleep, name, max_items=1):
             cv2.imwrite(os.path.join(BASE, "claude_out", "speed_window_%s.png" % name), img)
         except Exception:
             pass
+        # v450 (owner: "the task's own speedups only, never the general ones"): USE is pressed only on a row whose
+        # name has the word of this queue (Research / Building / Training / Healing Speedup), and the lowest such
+        # row that is fully on screen (the bigger item) - the first row is the 1-minute one.
+        if use:
+            try:
+                word = {"research": "research", "building": "build", "build": "build", "healing": "heal",
+                        "heal": "heal"}.get(str(name).lower(), "train")
+                h_, w_ = img.shape[:2]
+                bx = _ocr_boxes(img[int(0.30 * h_):int(0.80 * h_), int(0.30 * w_):int(0.62 * w_)], "speed_rows.png", 2.0)
+                ys = [0.30 + ((b[1] + b[3]) / 2) / h_ for b in bx
+                      if word in b[4].lower() and "speedup" in b[4].lower().replace(" ", "")]
+                use_all = g.find_image("btn_use", 0.82, find_all=True, img=img) or use
+                ok_use = [u for u in use_all if any(abs(u[1] - y) < 0.045 for y in ys) and u[1] < 0.74]
+                if not ok_use:
+                    log(f"    speedups: {name}: no '{word}' speedup row seen in the window - nothing used "
+                        f"(rows read: {[b[4][:28] for b in bx][:6]})")
+                    break
+                use = [max(ok_use, key=lambda u: u[1])]
+            except Exception as e:
+                log(f"    ! speedups: {name}: rows not read ({e!r}) - nothing used")
+                break
         if use and os.path.exists(os.path.join(BASE, "claude_out", "speedup_dry.flag")):
             log(f"    speedups: {name}: test mode - the window was photographed, nothing used (USE seen at {use[0][0]:.3f},{use[0][1]:.3f})")
             break
@@ -1760,6 +1781,11 @@ def _training_speedup(g, sleep, name, max_items=1):
         g.click_rel(*use[0])
         sleep(2)
         used += 1
+        try:
+            import cv2
+            cv2.imwrite(os.path.join(BASE, "claude_out", "speed_after_%s.png" % name), g.screenshot())
+        except Exception:
+            pass
     img = g.screenshot()
     x = g.find_image("btn_x", 0.8, img=img)
     if x:
