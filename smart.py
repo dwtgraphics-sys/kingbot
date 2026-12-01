@@ -5682,13 +5682,13 @@ def research(g, sleep, focus="balanced", speedups=False, use_bag=False):
     import re, cv2
     from common import close_gem_dialogs, BASE
     import control
-    if any(q.get("kind") == "res" and not q.get("done") for q in control.CITY.get("queues", [])):
-        log("  - research: a research is already running"); return True
     try:                                                     # v446: research is a task of its own - the Queue Overview
         import queue_manager as _qm, time as _t              # reading knows when the Academy is busy
         _r = ((_qm.LAST.get("qm") or {}).get("research") or [None])[0]
-        if _r and _r.get("state") == "busy" and (_r.get("end") or 0) > _t.time():
-            log(f"  - research: the Academy is busy ({_r.get('job') or 'research'}) for {int((_r['end'] - _t.time()) / 60)} more minute(s)")
+        _old = any(q.get("kind") == "res" and not q.get("done") for q in control.CITY.get("queues", []))
+        if (_r and _r.get("state") == "busy" and (_r.get("end") or 0) > _t.time()) or _old:
+            _left = f" for {int((_r['end'] - _t.time()) / 60)} more minute(s)" if _r and _r.get("end") else ""
+            log(f"  - research: the Academy is busy ({(_r or {}).get('job') or 'research'}){_left}")
             if speedups:                                     # v447 (owner): speedups on -> used on the running research too
                 try:
                     if _qm.open_panel(g, sleep) is not None and _qm.tap_row(g, sleep, "research"):
