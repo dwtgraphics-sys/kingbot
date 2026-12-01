@@ -6148,8 +6148,8 @@ class NoProfile(Exception):
     """v455: the governor profile did not open - the Settings path is abandoned, nothing pressed blind."""
 
 
-PROFILE_WORDS = ("governor", "kill points", "civilization", "alliance", "achievement", "setting", "rankings",
-                 "commanders", "power", "vip")
+PROFILE_WORDS = ("governor", "kill points", "civilization", "achievement", "setting", "rankings", "commanders")
+# v458: no "power" / "vip" / "alliance" - shop offers ("ONE STEP AHEAD", "VIP pack") carry those words too
 _SETTINGS_OPEN = [False]
 
 
