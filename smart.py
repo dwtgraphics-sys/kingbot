@@ -4680,13 +4680,32 @@ def _bpos_file():
     return os.path.join(BASE, "building_pos.json")
 
 
+def _char_alias(card=None, name=None):
+    """v475: card name on the characters page -> the name the dashboard knows ("[MTRDllJ21de2105..." -> "IJ21q0210561715")."""
+    import json
+    from common import BASE
+    f = os.path.join(BASE, "char_alias.json")
+    try:
+        d = json.load(open(f, encoding="utf-8"))
+    except Exception:
+        d = {}
+    if card and name and d.get(card) != name:
+        d[card] = name
+        try:
+            json.dump(d, open(f, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        except Exception:
+            pass
+    return d
+
+
 def _char_key():
+    """The character the game is on now: the one marked current on the characters page (read after every switch),
+    under the name the dashboard knows; else the rotation's character."""
     import control
-    rot = (control.CITY.get("rotation") or {}).get("char")   # v458: the character the bot switched to - the saved
-    if rot:                                                  # characters list still marked the previous one "current"
-        return rot
     c = next((c for c in (control.CITY.get("characters") or []) if c.get("current")), None)
-    return (c or {}).get("name") or "default"
+    if c and c.get("name"):
+        return _char_alias().get(c["name"], c["name"])
+    return (control.CITY.get("rotation") or {}).get("char") or "default"
 
 
 def _bpos(kind=None, xy=None, fail=None):
@@ -7009,6 +7028,7 @@ def switch_character(g, sleep, name="", kingdom=""):
         return "notfound"
     c = want[0]
     if c["current"]:
+        _char_alias(c["name"], name)
         log(f"  switch_character: {c['name']} is already the active character")
         _close_settings(g); sleep(2); recover_screen(g)
         return "already"
@@ -7018,6 +7038,7 @@ def switch_character(g, sleep, name="", kingdom=""):
         log("  ! switch_character: the YES button was not found - nothing switched")
         _close_settings(g); sleep(2); recover_screen(g)
         return "noyes"
+    _char_alias(c["name"], name)
     log(f"  switch_character: switching to {c['name']} ({c['kingdom']}) - the game reloads")
     try:
         import common as _cm
