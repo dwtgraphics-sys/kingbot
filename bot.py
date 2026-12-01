@@ -1918,7 +1918,7 @@ def _do_switch(slot):
     g.focus()
     ctl.write_status(state="working", task="تبديل الشخصية إلى " + slot["name"])
     res = smart.switch_character(g, sleep, name=slot["name"], kingdom=slot.get("kingdom", ""))
-    if res in ("notfound", "noyes"):
+    if res in ("notfound", "noyes", "failed"):
         return False
     try:
         smart.read_characters(g, sleep)                     # confirm and refresh the list (closes the page)

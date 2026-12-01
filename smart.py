@@ -6144,6 +6144,15 @@ def _ocr_find(img, words, area=None, avoid=("delete", "unbind", "remove", "erase
     return None
 
 
+class NoProfile(Exception):
+    """v455: the governor profile did not open - the Settings path is abandoned, nothing pressed blind."""
+
+
+PROFILE_WORDS = ("governor", "kill points", "civilization", "alliance", "achievement", "setting", "rankings",
+                 "commanders", "power", "vip")
+_SETTINGS_OPEN = [False]
+
+
 def _open_characters(g, sleep):
     """Governor profile -> Settings -> Characters (the Account page). v408: Settings and Characters are found by
     their words - on the new vps-01 account the old fixed point for Settings was the Commanders button, so the
@@ -6151,9 +6160,24 @@ def _open_characters(g, sleep):
     recover_screen(g); sleep(1)
     if _queue_cards(g):
         _barb_close(g, sleep)
-    g.click_rel(0.030, 0.040); sleep(3)                      # governor avatar -> profile
-    img = g.screenshot()
-    gear = [p for p in (g.find_image("profile_settings", 0.85, img=img, find_all=True) or []) if p[0] < 0.35 and p[1] > 0.7]
+    for _try in range(2):                                    # v455: the profile must really be open before
+        g.click_rel(0.030, 0.040); sleep(3)                  # anything on it is pressed - on a new character the
+        img = g.screenshot()                                 # tutorial guide ("Visit the Academy") swallows the tap
+        gear = [p for p in (g.find_image("profile_settings", 0.85, img=img, find_all=True) or []) if p[0] < 0.35 and p[1] > 0.7]
+        if gear or _ocr_find(img, PROFILE_WORDS):
+            break
+        log("  profile: the governor profile did not open" + (" - trying once more" if not _try else ""))
+        if not _try:
+            recover_screen(g); sleep(2)
+    else:
+        log("  ! profile: not open after 2 taps (a tutorial guide may hold the screen) - nothing pressed on the city")
+        try:
+            import brain
+            brain.record("warn", "profile: the governor profile did not open - Settings not pressed", task="open_settings", shot=True)
+        except Exception:
+            pass
+        raise NoProfile("the governor profile did not open")
+    _SETTINGS_OPEN[0] = True
     hit = None
     if gear:                                                 # v413: the gear icon (the buttons have no words; on
         hit = (gear[0][0], gear[0][1], "gear icon")          # newer accounts there is one more icon before it)
@@ -6490,7 +6514,10 @@ def sign_out(g, sleep, reason="dashboard"):
     if _probe is None or getattr(_probe, "size", 0) == 0:
         log("sign out: the game picture is empty - nothing pressed")
         return "failed: no game picture"
-    img = _open_characters(g, sleep)                        # governor -> Settings -> Account
+    try:
+        img = _open_characters(g, sleep)                    # governor -> Settings -> Account
+    except NoProfile:
+        return "failed: the governor profile did not open"
     _barb_shot(g, "signout_1_account.png")
     h, w = img.shape[:2]
     BAD = ("delete", "unbind", "remove", "erase")
@@ -6603,10 +6630,14 @@ SMART["sign_out"] = sign_out
 
 def read_characters(g, sleep):
     """Settings > Account/Characters: read every character and send the list to the dashboard."""
+    _SETTINGS_OPEN[0] = False
     try:
         return _read_characters(g, sleep)
+    except NoProfile:
+        return False
     finally:
-        _close_settings(g); sleep(1)                  # never leave the characters page open
+        if _SETTINGS_OPEN[0]:                         # v455: only when Settings was really opened (no blind tap)
+            _close_settings(g); sleep(1)              # never leave the characters page open
 
 
 def _read_characters(g, sleep):
@@ -6680,7 +6711,10 @@ def switch_character(g, sleep, name="", kingdom=""):
         queue_manager.reset_timers()                        # v352: the saved queue timers were the old city's
     except Exception:
         pass
-    img = _open_characters(g, sleep)
+    try:
+        img = _open_characters(g, sleep)
+    except NoProfile:
+        return "failed"
     cards = _char_cards(img)
     want = _match_char(cards, name, kingdom)
     if not want:
