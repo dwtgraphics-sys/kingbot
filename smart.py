@@ -1511,6 +1511,29 @@ def _ribbons(img):
     return out
 
 
+def _city_strict(g, img):
+    """Both city HUD pictures at a strict score: the three-line queue button AND the build hammer."""
+    try:
+        return bool(g.find_image("queue_btn", 0.80, img=img)) and bool(g.find_image("city_build_icon", 0.80, img=img))
+    except Exception:
+        return False
+
+
+def _on_bubble(img, x, y):
+    """True when the spot lies on a white speech bubble (chest, help, finished troops, resources) - not tapped."""
+    try:
+        import cv2
+        h, w = img.shape[:2]
+        px, py = int(x * w), int(y * h)
+        r = int(0.03 * w)
+        c = cv2.cvtColor(img[max(0, py - r):py + r, max(0, px - r):px + r], cv2.COLOR_BGR2HSV)
+        wh = cv2.inRange(c, (0, 0, 205), (180, 45, 255))
+        n, _lab, st, _ce = cv2.connectedComponentsWithStats(wh, connectivity=8)
+        return any(0.022 * w <= st[i][2] <= 0.05 * w and 0.022 * w <= st[i][3] <= 0.05 * w for i in range(1, n))
+    except Exception:
+        return False
+
+
 def _survey_kind(name):
     n = _norm_text(name)
     for kind, words in BUILDING_WORDS.items():
@@ -1541,12 +1564,24 @@ def survey_city(g, sleep, force=False):
     for k, (x, y) in enumerate(SURVEY_GRID):
         if (x < 0.14 and 0.26 < y < 0.64) or (x > 0.925 and y < 0.46):       # quest list / armies list
             continue
-        if not _in_city(g):
-            recover_screen(g); sleep(1)
-            if not _in_city(g) and not _city_reset(g, sleep):
+        # v461 SAFETY: a tap is made only on the plain city. The first survey tapped the tavern's chest bubble, the
+        # tavern opened, the loose city check still said "city" and the grid went on tapping INSIDE the tavern (a
+        # free silver chest was opened). Now both city HUD pictures must match strictly before every tap, bubbles
+        # are not tapped, and anything that opens is closed at once - else the survey stops.
+        pre = g.screenshot()
+        if not _city_strict(g, pre):
+            recover_screen(g); sleep(1.5)
+            pre = g.screenshot()
+            if not _city_strict(g, pre):
+                log("  ! city survey: the plain city is not showing - stopped here (what was read is kept)")
                 break
+        if _on_bubble(pre, x, y):
+            continue
         g.click_rel(x, y); sleep(1.5)
         img = g.screenshot()
+        if not _city_strict(g, img):                         # the tap opened a window - close it, read nothing
+            recover_screen(g); sleep(1.0)
+            continue
         h, w = img.shape[:2]
         rb = [r for r in _ribbons(img) if abs((r[0] + r[2]) / 2 / w - x) < 0.20 and -0.30 < (r[1] + r[3]) / 2 / h - y < 0.08]
         if k % 6 == 0:
@@ -1561,6 +1596,15 @@ def survey_city(g, sleep, force=False):
         lines = _ocr_lines(crop, "survey_ocr.png", scale=3.0)
         txt = " | ".join(lines)
         lm = re.search(r"(?:level|lvl|lv|evel)\W{0,3}(\d{1,2})", txt, re.I)
+        if not lm:                                           # the small "Level 13" under the ribbon, read on its own
+            try:
+                ln = img[r[3]:min(h, r[3] + int(0.042 * h)), max(0, r[0] + 10):min(w, r[2] - 10)]
+                g2 = cv2.cvtColor(ln, cv2.COLOR_BGR2GRAY)
+                g2 = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(2, 4)).apply(g2)
+                t2 = " ".join(_ocr_lines(cv2.cvtColor(255 - g2, cv2.COLOR_GRAY2BGR), "survey_lvl.png", scale=5.0))
+                lm = re.search(r"(?:level|lvl|lv|evel|eve[il1])\W{0,3}(\d{1,2})", t2, re.I) or re.search(r"\b(\d{1,2})\s*$", t2.strip())
+            except Exception:
+                pass
         name = next((l.strip() for l in lines if re.search(r"[A-Za-z\u0600-\u06ff]{3,}", l)
                      and not re.match(r"\W*(level|lvl|lv)\b", l.strip(), re.I)), "")
         name = re.sub(r"\s*(level|lvl)\W*\d*\s*$", "", name, flags=re.I).strip(" |-")
