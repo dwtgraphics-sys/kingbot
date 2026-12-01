@@ -1745,12 +1745,15 @@ def _training_speedup(g, sleep, name, max_items=1):
             break
         img = g.screenshot()
         use = g.find_image("btn_use", 0.82, img=img)
+        try:                                                 # v447: the window is always kept (which item is first?)
+            import cv2
+            cv2.imwrite(os.path.join(BASE, "claude_out", "speed_window_%s.png" % name), img)
+        except Exception:
+            pass
+        if use and os.path.exists(os.path.join(BASE, "claude_out", "speedup_dry.flag")):
+            log(f"    speedups: {name}: test mode - the window was photographed, nothing used (USE seen at {use[0][0]:.3f},{use[0][1]:.3f})")
+            break
         if not use:
-            try:
-                import cv2
-                cv2.imwrite(os.path.join(BASE, "claude_out", "speed_window_%s.png" % name), img)
-            except Exception:
-                pass
             log(f"  ! fast training: {name}: the speedup window was not recognised "
                 f"(nothing clicked, screenshot saved to claude_out)")
             break
@@ -5686,6 +5689,18 @@ def research(g, sleep, focus="balanced", speedups=False, use_bag=False):
         _r = ((_qm.LAST.get("qm") or {}).get("research") or [None])[0]
         if _r and _r.get("state") == "busy" and (_r.get("end") or 0) > _t.time():
             log(f"  - research: the Academy is busy ({_r.get('job') or 'research'}) for {int((_r['end'] - _t.time()) / 60)} more minute(s)")
+            if speedups:                                     # v447 (owner): speedups on -> used on the running research too
+                try:
+                    if _qm.open_panel(g, sleep) is not None and _qm.tap_row(g, sleep, "research"):
+                        sleep(3.0)
+                        try:
+                            cv2.imwrite(os.path.join(BASE, "claude_out", "res_busy_tap.png"), g.screenshot())
+                        except Exception:
+                            pass
+                        _use_speedups(g, sleep, "research")
+                    recover_screen(g)
+                except Exception as e:
+                    log(f"    ! research speedups: {e!r}")
             return True
     except Exception:
         pass
