@@ -764,6 +764,11 @@ def recover_screen(g=None, tries=4):
                     pass
             # v148: neither X nor BACK matched. The icons checked above prove this is not the plain
             # view, so ESC closes a window here instead of asking to quit.
+            ox = g.find_image("btn_x_offer", 0.80, img=img)   # v454: a shop offer ("ONE STEP AHEAD - EUR 99.99") has a
+            if ox and ox[0][1] < 0.45 and ox[0][0] > 0.55:      # small dark X at its top-right corner; only that X is
+                log("  ! a shop offer was open - closing it with its X (nothing bought)")   # pressed, never the price
+                g.click_rel(*ox[0]); time.sleep(2)
+                continue
             if i == 0:
                 # v296: no ESC any more - on this game ESC on the plain view opens "Exit the game?" and a
                 # second ESC / CONFIRM closed the game 5 times in an hour. Wait once and look again instead.
