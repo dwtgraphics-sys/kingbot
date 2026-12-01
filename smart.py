@@ -1696,8 +1696,10 @@ def survey_city(g, sleep, force=False):
                 pass
             continue
         name = _survey_name(name)
-        if name.strip().lower() in SURVEY_SKIP:              # a tree is not a building
-            continue
+        if name.strip().lower() in SURVEY_SKIP or name not in SURVEY_NAMES:
+            if name not in SURVEY_NAMES and name.strip().lower() not in SURVEY_SKIP:
+                log(f"    city survey: '{name}' is not a known building (tree, statue, commander) - left out")
+            continue                                         # v480: trees, statues and commanders are not buildings
         if any(abs(b["rx"] - (r[0] + r[2]) / 2 / w) < 0.035 and abs(b["ry"] - (r[1] + r[3]) / 2 / h) < 0.035
                and (b.get("level") is not None or b["name"] in SURVEY_NO_LEVEL) for b in found):
             continue                                         # this building is already read
@@ -1779,11 +1781,12 @@ TECH_NAMES = (
     "Pavise", "Medical Corps", "Stirrups", "Plate Armor", "Ballistics", "Heavy Frame", "Encampment", "Trebuchet")
 
 
-def _tech_name(nm):
-    """OCR slips ("Ptow", "M%hinery", "Heavy Cav airy", "tilayer") -> the known technology name."""
+def _tech_name(nm, tab=None):
+    """OCR slips ("Ptow", "M%hinery", "Heavy Cav airy", "tilayer") -> the known technology name (v480: of this tab)."""
     import difflib
     k = re.sub(r"[^a-z]", "", nm.lower())
-    keys = {re.sub(r"[^a-z]", "", t.lower()): t for t in TECH_NAMES}
+    pool = TECH_NAMES[:27] if tab == "economy" else TECH_NAMES[27:] if tab == "military" else TECH_NAMES
+    keys = {re.sub(r"[^a-z]", "", t.lower()): t for t in pool}
     if k in keys:
         return keys[k]
     m = difflib.get_close_matches(k, list(keys), n=1, cutoff=0.62)
@@ -1866,7 +1869,7 @@ def survey_research(g, sleep, force=False):
                 nm = re.sub(r"\s+", " ", nm)[:40]
                 if len(re.sub(r"[^A-Za-z]", "", nm)) < 3:
                     continue
-                nm = _tech_name(nm)
+                nm = _tech_name(nm, tab)
                 lv = mx = None
                 for th in (170, 140, 120):
                     rd = bar_digits.read_text(crop[max(0, by - 3):by + bh + 3, max(0, bx - 4):bx + bw + 4], 0.60, th)
