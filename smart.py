@@ -6400,7 +6400,8 @@ class NoProfile(Exception):
     """v455: the governor profile did not open - the Settings path is abandoned, nothing pressed blind."""
 
 
-PROFILE_WORDS = ("governor", "kill points", "civilization", "achievement", "setting", "rankings", "commanders")
+PROFILE_WORDS = ("kill points", "civilization", "achievement", "rankings", "commanders")
+# v470: no "governor" / "setting" - the maintenance announcement opens with "Greetings Governor,"
 # v458: no "power" / "vip" / "alliance" - shop offers ("ONE STEP AHEAD", "VIP pack") carry those words too
 _SETTINGS_OPEN = [False]
 
@@ -6427,6 +6428,10 @@ def _open_characters(g, sleep):
             import brain
             brain.record("warn", "profile: the governor profile did not open - Settings not pressed", task="open_settings", shot=True)
         except Exception:
+            pass
+        try:
+            captcha_visible(g, force=True)                   # v470: a maintenance / disconnect notice is flagged
+        except Exception:                                    # here, so the bot waits it out (bot.netdrop_wait)
             pass
         raise NoProfile("the governor profile did not open")
     _SETTINGS_OPEN[0] = True
