@@ -576,6 +576,28 @@ def _x_mark(img):
         return None
 
 
+def quit_mission_notice(g, img):
+    """v478: the NOTICE "Quit current mission?" (BACK inside Sunset Canyon's battle screen). BACK does nothing while
+    it is open and NO returns to the battle screen, so the bot went round for ever. YES leaves. Only this sentence."""
+    try:
+        if not g.find_image("notice_title", 0.8, img=img):
+            return False
+        no = g.find_image("btn_no", 0.8, img=img)
+        if not no:
+            return False
+        import smart as _sm, re as _re
+        hh, ww = img.shape[:2]
+        body = " ".join(_sm._ocr_lines(img[int(0.36 * hh):int(0.58 * hh), int(0.30 * ww):int(0.70 * ww)],
+                                       "notice_body.png", scale=2.0)).lower()
+        if not _re.search(r"quit\s+current\s+m", body):
+            return False
+        log("  notice 'Quit current mission?' - pressing YES (leaving the battle screen)")
+        g._click_absolute(no[0][0] - 0.183, no[0][1]); time.sleep(2.5)
+        return True
+    except Exception:
+        return False
+
+
 def shop_offer(img):
     """v457: the game's paid bundle popup - every one has the same frame: an orange PRICE button in the middle of
     its lower edge, the X at its top-right corner, the city dimmed behind. The price button is never pressed."""
@@ -726,6 +748,8 @@ def recover_screen(g=None, tries=4):
         if skip_counselor(g, img=img):                     # v339: tutorial "Counselor" talk - skip it
             continue
         if welcome_back(g, img=img):                       # v453: the "Welcome Back" letter of a long-idle character
+            continue
+        if quit_mission_notice(g, img):                    # v478: "Quit current mission?" -> YES
             continue
         chat = g.find_image("chat_close", 0.85, img=img)
         if chat:
