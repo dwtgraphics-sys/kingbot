@@ -3464,43 +3464,77 @@ def daily_objectives(g, sleep):
         log("  ! daily_objectives: the quests window did not open - trying again later")
         _save_failure(g, "daily_objectives", note="quests window")
         return "retry"
-    img = g.screenshot(); h, w = img.shape[:2]
-    for bx in _ocr_boxes(img, "obj_tabs.png"):                 # the Daily Objectives tab
-        if re.search(r"daily", bx[4], re.I) and ((bx[0] + bx[2]) / 2 / w < 0.30 or (bx[1] + bx[3]) / 2 / h < 0.30):
-            g.click_rel((bx[0] + bx[2]) / 2 / w, (bx[1] + bx[3]) / 2 / h); sleep(2.5)
-            break
     try:
         cv2.imwrite(os.path.join(BASE, "claude_out", "objectives_win.png"), g.screenshot())
     except Exception:
         pass
 
-    def _claim_spot():
-        c = g.find_image("btn_claim_obj", 0.8) or g.find_image("btn_claim_green", 0.8)
-        if c:
-            return c[0]
-        im = g.screenshot(); hh, ww = im.shape[:2]
-        for bx in _ocr_boxes(im, "obj_claim.png"):
-            if re.fullmatch(r"\W*claim\W*", bx[4].strip(), re.I):
-                return (bx[0] + bx[2]) / 2 / ww, (bx[1] + bx[3]) / 2 / hh
-        return None
+    def _greens(img=None):
+        """Green CLAIM buttons of the list (right side of the window), top to bottom -> [(x, y)] relative."""
+        import numpy as np
+        im = g.screenshot() if img is None else img
+        hh, ww = im.shape[:2]
+        X1, X2, Y1, Y2 = int(0.55 * ww), int(0.82 * ww), int(0.22 * hh), int(0.88 * hh)
+        c = im[Y1:Y2, X1:X2].astype("int16")
+        bl, gr, rd = c[:, :, 0], c[:, :, 1], c[:, :, 2]
+        mask = ((gr > 130) & (gr > rd + 60) & (gr > bl + 60)).astype("uint8") * 255
+        n_, _l, st, cen = cv2.connectedComponentsWithStats(mask)
+        out = []
+        for i in range(1, n_):
+            bw, bh = st[i][2] / ww, st[i][3] / hh
+            if 0.035 <= bw <= 0.12 and 0.02 <= bh <= 0.07 and st[i][4] > 0.5 * st[i][2] * st[i][3]:
+                out.append(((X1 + cen[i][0]) / ww, (Y1 + cen[i][1]) / hh))
+        return sorted(out, key=lambda q: q[1])
 
-    n = 0
-    for _ in range(12):
-        c = _claim_spot()
-        if not c:
-            break
-        g.click_rel(*c); sleep(2.5)
-        n += 1
+    def _claim_page(limit):
+        """Press green CLAIM buttons while the list keeps changing."""
+        done, stuck = 0, 0
+        for _ in range(limit):
+            before = g.screenshot()
+            gs = _greens(before)
+            if not gs:
+                c = g.find_image("btn_claim_obj", 0.8, img=before)
+                if not c:
+                    break
+                gs = [c[0]]
+            g.click_rel(*gs[0]); sleep(1.4)
+            after = g.screenshot()
+            hh, ww = after.shape[:2]
+            a1 = before[int(0.2 * hh):int(0.9 * hh), int(0.2 * ww):int(0.8 * ww)]
+            a2 = after[int(0.2 * hh):int(0.9 * hh), int(0.2 * ww):int(0.8 * ww)]
+            if float(cv2.absdiff(a1, a2).mean()) < 0.6:          # nothing moved: not a button we can use
+                stuck += 1
+                if stuck >= 2:
+                    break
+                continue
+            stuck = 0
+            done += 1
+            if not _greens(after) and screen_is_clear(g) is False:
+                g.click_rel(0.47, 0.215); sleep(1.0)             # a reward card: tap the window title to close it
+        return done
+
+    def _tabs():
+        """The flags on the left edge of the window that carry a red number -> their centres, top to bottom."""
+        return [(x + 0.022, y + 0.05) for x, y in _red_badges(g.screenshot(), 0.14, 0.26, 0.18, 0.70)]
+
+    n = _claim_page(60)                                          # the page the window opens on (quests)
     chests = 0
-    img = g.screenshot()
-    for (rx, ry) in _red_badges(img, 0.25, 0.85, 0.15, 0.50)[:6]:   # activity chests that are ready carry a red dot
-        g.click_rel(rx - 0.012, ry + 0.035); sleep(2)
-        c = _claim_spot()
-        if c:
-            g.click_rel(*c); sleep(2.5)
-            chests += 1
-        g.click_rel(0.47, 0.30); sleep(1)                    # close a chest card (title bar of the window)
-    log(f"  daily_objectives: {n} objective reward(s) claimed, {chests} activity chest(s) opened")
+    for tx, ty in _tabs()[1:3] or []:                            # the other flags: Daily Objectives
+        g.click_rel(tx, ty); sleep(2.5)
+        try:
+            cv2.imwrite(os.path.join(BASE, "claude_out", "objectives_tab.png"), g.screenshot())
+        except Exception:
+            pass
+        n += _claim_page(30)
+        for (rx, ry) in _red_badges(g.screenshot(), 0.27, 0.80, 0.22, 0.50)[:6]:   # activity chests that are ready
+            g.click_rel(rx - 0.012, ry + 0.035); sleep(2)
+            gs = _greens()
+            c = gs[0] if gs else None
+            if c:
+                g.click_rel(*c); sleep(2.2)
+                chests += 1
+            g.click_rel(0.47, 0.215); sleep(1)
+    log(f"  daily_objectives: {n} reward(s) claimed, {chests} activity chest(s) opened")
     recover_screen(g)
     return True
 
