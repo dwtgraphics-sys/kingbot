@@ -965,6 +965,10 @@ def helper_keeper(name, what, force=False):
                 try:
                     import hashlib
                     h = hashlib.sha1(open(os.path.join(BASE, name + ".py"), "rb").read()).hexdigest()
+                    try:                                     # v498: a helper also runs smart.py / common.py - after ANY update
+                        h += "-" + open(os.path.join(BASE, "version.json"), encoding="utf-8").read().strip()   # it starts again
+                    except Exception:                        # (the observer kept W85's resources with the old code, 2 Dec)
+                        pass
                     hf = os.path.join(BASE, name + ".sha1")
                     try:
                         old_h = open(hf, encoding="utf-8").read().strip()
