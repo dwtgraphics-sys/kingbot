@@ -3456,18 +3456,20 @@ def vip_chests(g, sleep):
                 return False
             b_, g_, r_ = [float(a[:, :, k].mean()) for k in range(3)]
             return g_ > r_ + 35 and g_ > b_ + 35
-        a = img[max(0, int((y - 0.13) * h)):int((y + 0.01) * h), max(0, int((x - 0.07) * w)):int((x + 0.07) * w)].astype(int)
-        red = (a[:, :, 2] > 170) & (a[:, :, 1] < 80) & (a[:, :, 0] < 80)
-        return int(red.sum()) >= max(6, int(a.shape[0] * a.shape[1] * 0.002))
+        if y > 0.26:                                         # v503: the points chest is in the window's top strip
+            return False
+        return bool(_red_badges(img, max(0.0, x - 0.08), min(1.0, x + 0.08), max(0.0, y - 0.09), y + 0.01))   # a round red dot
 
     for kind, names, box, label in (("free", ("vip_free_claim2", "vip_free_claim"), (0.55, 0.33, 0.90, 0.62), "FREE EVERY DAY chest"),
-                                    ("daily", ("vip_daily_claim", "vip_daily_chest2"), (0.72, 0.08, 0.95, 0.34), "daily points chest")):
+                                    ("daily", ("vip_daily_claim", "vip_daily_chest2"), (0.58, 0.08, 0.95, 0.24), "daily points chest")):
         spot = _find_btn(names, box)
         if not spot and kind == "daily":                      # v492: no picture / word matched (another window size):
             try:                                              # the chest that is ready carries a red dot in the top
-                dots = _red_badges(g.screenshot(), 0.45, 0.95, 0.06, 0.36)   # part of the VIP window
+                # v503: only the strip with "Consecutive Login Days" - a wider search took the red of the paid SPECIAL
+                # offer below for the dot and pressed there (W85, 2 Dec 21:58). Never below y 0.21.
+                dots = _red_badges(g.screenshot(), 0.60, 0.80, 0.09, 0.21)
                 if dots:
-                    spot = (dots[0][0] - 0.02, dots[0][1] + 0.06)
+                    spot = (dots[0][0] - 0.03, dots[0][1] + 0.03)
                     log(f"    vip_chests: daily points chest found by its red dot at {spot[0]:.3f},{spot[1]:.3f}")
             except Exception:
                 pass
