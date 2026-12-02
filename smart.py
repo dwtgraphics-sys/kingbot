@@ -2627,12 +2627,16 @@ def _bar_image(img):
 def _clean_amount(line, plain=False):
     """'284.4M' -> 284400000. plain=True (gems): digits only, no unit."""
     import re
-    t = line.replace(" ", "").replace(",", ".").replace("O", "0").replace("o", "0")
+    t = line.replace(" ", "").replace("O", "0").replace("o", "0")
     if plain:
         d = re.sub(r"[^0-9]", "", t)
         return int(d) if d else None
     for _ in range(4):
-        t = re.sub(r"(?<=[\d.S$])[S$]|[S$](?=[\d.S$])", "8", t)   # 'S' is a misread 8 here
+        t = re.sub(r"(?<=[\d.,S$])[S$]|[S$](?=[\d.,S$])", "8", t)   # 'S' is a misread 8 here
+    if re.search(r"\d{1,3}(?:,\d{3})+(?![\d.,]*[KMB])", t):        # v502: '41,728' is forty-one thousand (it was read
+        t = t.replace(",", "")                                      # as 41: the comma became a decimal point)
+    else:
+        t = t.replace(",", ".")
     t = re.sub(r"(?<=[\d.])[Il|]", "1", t)
     t = re.sub(r"(\d\.\d)(14|1A|IVI|lVl|N1|H)$", r"\1M", t)    # common misreads of M
     m = re.search(r"(\d+(?:\.\d+)?)([KMB])?", t)
@@ -2655,7 +2659,15 @@ def parse_resources(img, prev=None, tag="res_bar"):
     from common import BASE
     path = os.path.join(BASE, "claude_out", tag + ".png")
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    cv2.imwrite(path, _bar_image(img))
+    stack = _bar_image(img)
+    cv2.imwrite(path, stack)
+    try:                                                     # v502: read with positions first - each value is known by
+        got = _bar_rows(stack, tag)                          # its row, and a row that is missing or doubtful is read
+        if got:                                              # again alone (one lost line made the whole bar unreadable)
+            res = dict(zip(RES_NAMES, got[0]))
+            return _res_guard(res, prev), got[1], ""
+    except Exception as e:
+        log(f"    (resource rows failed: {e!r})")
     try:
         r = __import__("winocr").run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                             os.path.join(BASE, "ocr.ps1"), path],
@@ -2674,6 +2686,49 @@ def parse_resources(img, prev=None, tag="res_bar"):
     unit = 1e6 if big and min(big) >= 1e6 else 1e3 if big else 1e6
     vals = [int(v * unit) if i < 4 and v < 1000 else v for i, v in enumerate(vals)]   # unit lost by OCR
     res = dict(zip(RES_NAMES, vals))
+    return _res_guard(res, prev), lines, ""
+
+
+def _bar_rows(stack, tag):
+    """The stacked resource picture read row by row -> ([5 values], [5 texts]) or None when a row stays unreadable."""
+    rh = stack.shape[0] / 5.0
+    rows = [[] for _ in range(5)]
+    for b in _ocr_boxes(stack, tag + "_rows.png", 1.0):
+        k = int(((b[1] + b[3]) / 2) // rh)
+        if 0 <= k < 5 and any(c.isdigit() for c in b[4]):
+            rows[k].append((b[0], b[4]))
+    texts = ["".join(t for _x, t in sorted(r)) for r in rows]
+
+    def val(k, t):
+        if not t:
+            return None
+        t = (t.split() or [t])[0] if k == 4 else t
+        v = _clean_amount(t, plain=(k == 4))
+        if v is None:
+            return None
+        if k < 4 and re.search(r"\d[KMB]", t.replace(" ", ""), re.I) and "." not in t and "," not in t:
+            return None                                      # '13M' for 1.5M: the game always writes one decimal
+        if k < 4 and v < 1000 and "." in t:
+            return None                                      # '1.5' without its M
+        return v
+
+    vals = [val(k, texts[k]) for k in range(5)]
+    for k in range(5):
+        if vals[k] is not None:
+            continue
+        row = stack[int(k * rh):int((k + 1) * rh)]
+        for sc in (1.0, 1.6, 0.7):                           # the doubtful row alone, at other sizes
+            t = " ".join(b[4] for b in sorted(_ocr_boxes(row, tag + "_row.png", sc)) if any(c.isdigit() for c in b[4]))
+            v = val(k, t)
+            if v is not None:
+                vals[k], texts[k] = v, t
+                break
+    if any(v is None for v in vals):
+        return None
+    return vals, texts
+
+
+def _res_guard(res, prev):
     prev = prev or {}
     for k in RES_NAMES:                                      # v295: one misread digit ('020.8M' for 320.8M)
         pv, nv = prev.get(k), res.get(k)                     # dropped food by 300M in the stats
@@ -2690,7 +2745,7 @@ def parse_resources(img, prev=None, tag="res_bar"):
             res[k] = pv
         elif k in _RES_SLIP:
             _RES_SLIP[k][1] = 0
-    return res, lines, ""
+    return res
 
 
 def read_resources(g, sleep=None, force=True):

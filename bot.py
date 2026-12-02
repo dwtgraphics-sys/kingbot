@@ -222,6 +222,24 @@ def in_daily_pause(settings=None):
     return (a <= cur < b) if a < b else (cur >= a or cur < b)
 
 
+def _daycheck(name=None, ok=None):
+    """v502: the day's reward table (daycheck.py): one result recorded, the table put into the status for the
+    dashboard and, once after the game day ended, yesterday's table sent to the owner."""
+    try:
+        import daycheck, control as _c
+        en = {t.get("routine") for t in (cur_data().get("tasks") or []) if t.get("enabled")}
+        if name:
+            daycheck.record(smart._char_key(), name, ok)
+        _c.CITY["daycheck"] = daycheck.snapshot(en)
+        txt = daycheck.report_due(en)
+        if txt and alerts.enabled("daily_report"):
+            import threading
+            threading.Thread(target=alerts._send, args=(txt, None, "daily_report"), daemon=True).start()
+            log("  daily report: yesterday's reward table sent")
+    except Exception as e:
+        log(f"  (daycheck failed: {e!r})")
+
+
 HELP_WATCH = [0]
 
 
@@ -239,7 +257,8 @@ def help_watch():
             g = Game()
             if g.find_image("alliance_help", 0.75):
                 log("Alliance help bubble seen - helping.")
-                smart.alliance_help(g, sleep)
+                if smart.alliance_help(g, sleep):
+                    _daycheck("alliance_help", True)
     except Exception as e:
         log(f"! help watch failed: {e!r}")
 
@@ -1623,7 +1642,7 @@ def _do_action(g, req):
             ok_args = set(inspect.signature(fn).parameters)
             kw = {k: v for k, v in params.items() if k in ok_args}
             log(f"  run_task: {routine} once now {kw}")
-            fn(g, sleep, **kw)
+            _daycheck(routine, fn(g, sleep, **kw))
         elif do == "recall_armies":                              # v387: dashboard - armies camped on the map go home
             smart.recall_armies(g, sleep)
         elif do == "switch_character":
@@ -2403,6 +2422,7 @@ def one_round(settings):
                     ok = fn(g, sleep, **opts)
                 TASK_RESULT[name] = {"at": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
                                      "ok": ok is not False, "result": ok if isinstance(ok, str) else None}
+                _daycheck(name, ok)
                 if ok is False and brain:
                     try:
                         brain.record("fail", brain.last_warning() or f"{name} returned False", task=name)
@@ -2816,6 +2836,7 @@ def main():
             except Exception:
                 pass
             log(f"Round started (settings from {source}).")
+            _daycheck()
             RUN_NOW[0] = False
             try:
                 if find_window():
