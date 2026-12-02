@@ -3546,14 +3546,22 @@ def daily_objectives(g, sleep):
         except Exception:
             pass
         n += _claim_page(30)
-        for (rx, ry) in _red_badges(g.screenshot(), 0.27, 0.80, 0.22, 0.50)[:6]:   # activity chests that are ready
-            g.click_rel(rx - 0.012, ry + 0.035); sleep(2)
+        # the activity chests 20 / 40 / 60 / 80 / 100 on the bar (a ready one glows; it has no red dot). Each is
+        # tapped: a ready chest pays out at once or shows a card with CLAIM, the others only show what is inside.
+        for cx in (0.349, 0.438, 0.538, 0.632, 0.724):
+            b0 = g.screenshot()
+            g.click_rel(cx, 0.345); sleep(1.8)
             gs = _greens()
-            c = gs[0] if gs else None
-            if c:
-                g.click_rel(*c); sleep(2.2)
+            if gs and not any(abs(q[1] - k[1]) < 0.02 and abs(q[0] - k[0]) < 0.02 for q in gs for k in _greens(b0)):
+                g.click_rel(*gs[0]); sleep(2.0)                  # a CLAIM that was not there before: the chest card
                 chests += 1
-            g.click_rel(0.47, 0.215); sleep(1)
+            else:
+                hh, ww = b0.shape[:2]
+                bar0 = b0[int(0.30 * hh):int(0.40 * hh), int(0.30 * ww):int(0.76 * ww)]
+                bar1 = g.screenshot()[int(0.30 * hh):int(0.40 * hh), int(0.30 * ww):int(0.76 * ww)]
+                if float(cv2.absdiff(bar0, bar1).mean()) > 2.5:  # the glow went away / a reward flew: it was opened
+                    chests += 1
+            g.click_rel(0.47, 0.215); sleep(1.0)                 # close whatever card is open (window title)
     log(f"  daily_objectives: {n} reward(s) claimed, {chests} activity chest(s) opened")
     recover_screen(g)
     return True
