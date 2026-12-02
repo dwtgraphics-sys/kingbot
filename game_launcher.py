@@ -159,9 +159,21 @@ def press_launcher_start():
         return False
     activate(hwnd)
     r = wintypes.RECT()
+    try:                                    # v485: the Kingbot panel (bottom-right corner) lay over START and the click
+        ctypes.windll.user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0004 | 0x0010)   # guard skipped it 3 times: the
+        time.sleep(0.5)                     # launcher goes to the top-left corner (NOSIZE | NOZORDER | NOACTIVATE) ...
+    except Exception:
+        pass
     ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r))
     g = Game.__new__(Game)
     g.hwnd, g.x, g.y, g.w, g.h = hwnd, r.left, r.top, r.right - r.left, r.bottom - r.top
+    try:                                    # ... and whatever still lies over it is minimized
+        import common
+        common.UNCOVER["at"] = 0
+        common.uncover_game(g)
+        activate(hwnd)
+    except Exception as e:
+        log(f"  (launcher uncover failed: {e!r})")
     ok = g._click_absolute(0.905, 0.835)
     log(f"Launcher START pressed: {ok}")
     return True
