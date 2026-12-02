@@ -106,9 +106,21 @@ def alliance_help(g, sleep, max_helps=6):
 
     Looks on the current screen first (the city HUD shows it while members need help), then
     inside the alliance window, which it opens with O and closes again.
-    """
+    v492: the bubble the help watch sees ('alliance_help' picture) was never pressed - only the 'alliance_help_button'
+    element was looked for and not found, 300 times a day. Now the bubble itself is pressed; in the alliance window
+    the Help tile is opened (word 'Help', red number on it) and the HELP ALL button there is pressed."""
     import control
     pressed = _alliance_help_clicks(g, sleep, max_helps)
+    if not pressed:
+        try:
+            for _ in range(2):
+                hit = g.find_image("alliance_help", 0.75)
+                if not hit:
+                    break
+                g.click_rel(*hit[0]); sleep(1.5)
+                pressed += 1
+        except Exception as e:
+            log(f"    (help bubble press failed: {e!r})")
     if pressed:
         log(f"  alliance_help: helped {pressed} request(s)")
         return True
@@ -116,6 +128,34 @@ def alliance_help(g, sleep, max_helps=6):
     log("  alliance_help: nothing on the city screen - opening the alliance window")
     press_key("o"); sleep(3)
     pressed = _alliance_help_clicks(g, sleep, max_helps)
+    if not pressed:
+        try:
+            import cv2
+            from common import BASE
+            img = g.screenshot(); h, w = img.shape[:2]
+            tile = None
+            for bx in _ocr_boxes(img, "ally_win.png"):
+                if re.fullmatch(r"\W*help\W*", bx[4].strip(), re.I) and 0.30 < (bx[1] + bx[3]) / 2 / h < 0.80:
+                    tile = ((bx[0] + bx[2]) / 2 / w, (bx[1] + bx[3]) / 2 / h - 0.06)      # the icon above its label
+                    break
+            if tile and _red_badges(img, tile[0] - 0.01, tile[0] + 0.06, tile[1] - 0.10, tile[1] + 0.02):
+                g.click_rel(*tile); sleep(2.5)
+                img2 = g.screenshot(); h, w = img2.shape[:2]
+                cv2.imwrite(os.path.join(BASE, "claude_out", "ally_help_page.png"), img2)
+                btn = None
+                for bx in _ocr_boxes(img2, "ally_help.png"):
+                    if re.search(r"help\s*all", bx[4], re.I) or (re.fullmatch(r"\W*help\W*", bx[4].strip(), re.I) and (bx[1] + bx[3]) / 2 / h > 0.70):
+                        btn = ((bx[0] + bx[2]) / 2 / w, (bx[1] + bx[3]) / 2 / h)
+                        break
+                if btn:
+                    g.click_rel(*btn); sleep(2)
+                    pressed = 1
+                else:
+                    log("    alliance_help: the Help page opened but no HELP ALL button was read (picture: ally_help_page.png)")
+            elif tile:
+                log("    alliance_help: no red number on the Help tile")
+        except Exception as e:
+            log(f"    (alliance window help failed: {e!r})")
     if pressed:
         log(f"  alliance_help: helped {pressed} request(s) from the alliance window")
     else:
@@ -3309,6 +3349,12 @@ def vip_chests(g, sleep):
         log("  ! vip_chests: the VIP window did not open - trying again later")
         return "retry"
     got, missed = [], []
+    try:                                                      # v492: the whole window, to see where its buttons are
+        import cv2 as _cv
+        from common import BASE as _B
+        _cv.imwrite(os.path.join(_B, "claude_out", "vip_window.png"), g.screenshot())
+    except Exception:
+        pass
 
     def _find_btn(names, box):
         """Best match of the button pictures inside box (x0, y0, x1, y1), else the OCR word CLAIM there."""
@@ -3350,7 +3396,16 @@ def vip_chests(g, sleep):
     for kind, names, box, label in (("free", ("vip_free_claim2", "vip_free_claim"), (0.55, 0.33, 0.90, 0.62), "FREE EVERY DAY chest"),
                                     ("daily", ("vip_daily_claim", "vip_daily_chest2"), (0.72, 0.08, 0.95, 0.34), "daily points chest")):
         spot = _find_btn(names, box)
+        if not spot and kind == "daily":                      # v492: no picture / word matched (another window size):
+            try:                                              # the chest that is ready carries a red dot in the top
+                dots = _red_badges(g.screenshot(), 0.45, 0.95, 0.06, 0.36)   # part of the VIP window
+                if dots:
+                    spot = (dots[0][0] - 0.02, dots[0][1] + 0.06)
+                    log(f"    vip_chests: daily points chest found by its red dot at {spot[0]:.3f},{spot[1]:.3f}")
+            except Exception:
+                pass
         if not spot:
+            log(f"    vip_chests: {label} not found in the window (picture: vip_window.png)")
             continue
         if not _ready(kind, *spot):
             log(f"    vip_chests: {label} already taken")
@@ -3379,22 +3434,73 @@ def vip_chests(g, sleep):
 
 
 def daily_objectives(g, sleep):
-    """Daily Objectives: CLAIM every finished objective, then open the activity chests (20..100)."""
-    g.click_rel(0.017, 0.195); sleep(3)
+    """Daily Objectives: CLAIM every finished objective, then open the activity chests (20..100).
+    v492: the quests button (scroll with a quill) is found by its picture - one fixed spot was pressed before and on
+    a HUD with one more button above it that spot is the list toggle, so nothing opened and '0 claimed' was written
+    every 8 hours. The window is checked, the 'Daily Objectives' tab is chosen by its words and CLAIM is also read
+    by its word. A picture of the window is kept (claude_out/objectives_win.png)."""
+    import cv2
+    from common import BASE, screen_is_clear
+    recover_screen(g)
+    spots = []
+    try:
+        hit = find_icon(g, "icon_quests", min_scale=0.15, max_scale=1.2, steps=22, threshold=0.62)
+        if hit and hit[0] < 0.08 and 0.10 < hit[1] < 0.45:
+            spots.append((hit[0], hit[1]))
+    except Exception as e:
+        log(f"    (quests icon search failed: {e!r})")
+    spots += [(0.017, 0.254), (0.017, 0.195)]
+    opened = False
+    for sx, sy in spots:
+        g.click_rel(sx, sy); sleep(3)
+        if not screen_is_clear(g):
+            img = g.screenshot(); h, w = img.shape[:2]
+            words = " ".join(bx[4] for bx in _ocr_boxes(img[0:int(0.5 * h)], "obj_title.png"))
+            if re.search(r"objective|quest|chapter|daily", words, re.I):
+                opened = True
+                break
+            recover_screen(g)
+    if not opened:
+        log("  ! daily_objectives: the quests window did not open - trying again later")
+        _save_failure(g, "daily_objectives", note="quests window")
+        return "retry"
+    img = g.screenshot(); h, w = img.shape[:2]
+    for bx in _ocr_boxes(img, "obj_tabs.png"):                 # the Daily Objectives tab
+        if re.search(r"daily", bx[4], re.I) and ((bx[0] + bx[2]) / 2 / w < 0.30 or (bx[1] + bx[3]) / 2 / h < 0.30):
+            g.click_rel((bx[0] + bx[2]) / 2 / w, (bx[1] + bx[3]) / 2 / h); sleep(2.5)
+            break
+    try:
+        cv2.imwrite(os.path.join(BASE, "claude_out", "objectives_win.png"), g.screenshot())
+    except Exception:
+        pass
+
+    def _claim_spot():
+        c = g.find_image("btn_claim_obj", 0.8) or g.find_image("btn_claim_green", 0.8)
+        if c:
+            return c[0]
+        im = g.screenshot(); hh, ww = im.shape[:2]
+        for bx in _ocr_boxes(im, "obj_claim.png"):
+            if re.fullmatch(r"\W*claim\W*", bx[4].strip(), re.I):
+                return (bx[0] + bx[2]) / 2 / ww, (bx[1] + bx[3]) / 2 / hh
+        return None
+
     n = 0
-    for _ in range(10):
-        c = g.find_image("btn_claim_obj", 0.8)
+    for _ in range(12):
+        c = _claim_spot()
         if not c:
             break
-        g.click_rel(*c[0]); sleep(2.5)
+        g.click_rel(*c); sleep(2.5)
         n += 1
-    for x in (0.349, 0.442, 0.541, 0.632, 0.724):            # activity chests 20/40/60/80/100
-        g.click_rel(x, 0.380); sleep(2)
-        c = g.find_image("btn_claim_green", 0.8) or g.find_image("btn_claim_obj", 0.8)
-        if c and 0.35 < c[0][1] < 0.75 and 0.3 < c[0][0] < 0.7:
-            g.click_rel(*c[0]); sleep(2.5)
+    chests = 0
+    img = g.screenshot()
+    for (rx, ry) in _red_badges(img, 0.25, 0.85, 0.15, 0.50)[:6]:   # activity chests that are ready carry a red dot
+        g.click_rel(rx - 0.012, ry + 0.035); sleep(2)
+        c = _claim_spot()
+        if c:
+            g.click_rel(*c); sleep(2.5)
+            chests += 1
         g.click_rel(0.47, 0.30); sleep(1)                    # close a chest card (title bar of the window)
-    log(f"  daily_objectives: {n} objective reward(s) claimed, chests checked")
+    log(f"  daily_objectives: {n} objective reward(s) claimed, {chests} activity chest(s) opened")
     recover_screen(g)
     return True
 

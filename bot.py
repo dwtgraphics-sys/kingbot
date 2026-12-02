@@ -1731,7 +1731,34 @@ TASK_STATE_FILE = os.path.join(BASE, "task_state.json")
 DEFAULT_EVERY = {"conduct_watch": [110, 130], "collect_city": [30, 60], "daily_objectives": [480, 480], "alliance_tech": [120, 120], "alliance_gifts": [120, 180],
                  "tavern": [8, 10], "sunset_canyon": [120, 180], "hunt_guardians": [60, 90], "merchant": [30, 45],
                  "heal": [30, 45], "research": [30, 45], "build_upgrade": [30, 45], "upgrade_city_hall": [30, 45], "read_mail": [20, 30], "read_profile": [60, 90], "read_characters": [720, 720], "read_marches": [15, 20], "materials": [60, 90], "read_commanders": [10080, 10080], "events": [120, 150]}
-DAILY_ONCE = {"vip_chests", "vip_shop", "tavern_legendary"}     # v67: once per game day (UTC); the day is stored in task_state
+DAILY_ONCE = {"vip_chests", "tavern_legendary"}                 # v492: vip_shop has its own weekly rule (vip_shop_rule)     # v67: once per game day (UTC); the day is stored in task_state
+
+
+def vip_shop_rule(state, now=None, mark=None):
+    """v492 owner rule: the VIP Shop is visited only on the 6th day of its 7-day cycle, twice, at the start of that day.
+    The shop refreshes every Monday 00:00 UTC (the game timer on 2 Dec 17:30 UTC said 4d 06:30), so the 6th day is
+    Saturday (UTC). Returns a reason NOT to go now, or None. mark='ok' / 'miss' records a visit of this character.
+    At most 2 visits that reached the shop and 3 that did not, at least 60 minutes apart."""
+    now = now or datetime.datetime.utcnow()
+    monday = (now - datetime.timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    refresh = monday + datetime.timedelta(days=7)
+    cyc = refresh.strftime("%Y-%m-%d")
+    key = daily_key("vip_shop_cycle")
+    rec = state.get(key) if isinstance(state.get(key), dict) and state[key].get("cycle") == cyc else {"cycle": cyc, "ok": 0, "miss": 0, "last": 0}
+    if mark:
+        rec[mark] = int(rec.get(mark, 0)) + 1
+        rec["last"] = time.time()
+        state[key] = rec
+        return None
+    if now.weekday() != 5:
+        return "only on the 6th day of the shop's week (Saturday UTC, next " + (refresh - datetime.timedelta(days=2)).strftime("%d %b") + ")"
+    if rec.get("ok", 0) >= 2:
+        return "visited twice this week already"
+    if rec.get("miss", 0) >= 3:
+        return "the shop did not open 3 times this week - not trying again"
+    if time.time() - float(rec.get("last") or 0) < 3600:
+        return "second visit one hour after the first"
+    return None
 
 
 def daily_key(name):
@@ -1995,7 +2022,11 @@ def _do_switch(slot):
     except Exception as e:
         log(f"  ! read_characters after the switch failed: {e!r}")
     cur = _active_char()
-    if cur and not _same(cur, slot["name"]):
+    try:                                                     # v492: the characters page shows "[MTRD]IJ21q02105..." (tag, cut,
+        cur_known = smart._char_alias().get(cur, cur)        # misread) - switch_character already learned whose card that is.
+    except Exception:                                        # Without this the right character was refused ("could not switch
+        cur_known = cur                                      # to IJ21 twice") and W85's round ran on IJ21 (2 Dec).
+    if cur and not (_same(cur, slot["name"]) or _same(cur_known, slot["name"])):
         log(f"  ! after the switch the active character is {cur}, not {slot['name']}")
         if res == "switched":
             smart.notify("info", f"تبديل الشخصيات: اللعبة الآن على {cur} وليس {slot['name']}")
@@ -2260,6 +2291,11 @@ def one_round(settings):
         # EVERY entry of the list - also the ones answered with 'not due yet' / 'already done today' (about 600
         # of 1500 on vps-04 in two days, ~5 s and a blind X / BACK search each). Only the red-dot rule needs the
         # screen, so only activities that have a HUD button keep the old order.
+        if name == "vip_shop":                               # v492: 6th day of the week, twice
+            why = vip_shop_rule(state)
+            if why:
+                log(f"  - vip_shop: {why}")
+                continue
         if not (name in BADGE_OF and time.time() - BADGE_RUN.get(name, 0) > 45 * 60):
             if name in DAILY_ONCE and state.get(daily_key(name)) == today:
                 log(f"  - {name}: already done today (game day {today})")
@@ -2420,6 +2456,10 @@ def one_round(settings):
                     _c.CITY["task_results"] = dict(TASK_RESULT)
                 except Exception:
                     pass
+            if name == "vip_shop":
+                state = load_json(TASK_STATE_FILE, {})
+                vip_shop_rule(state, mark="ok" if (ok is not False and ok != "retry") else "miss")
+                save_json(TASK_STATE_FILE, state)
             if name in DAILY_ONCE and ok is not False and ok != "retry":
                 state = load_json(TASK_STATE_FILE, {})
                 state[daily_key(name)] = today
