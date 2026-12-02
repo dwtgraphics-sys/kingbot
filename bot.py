@@ -1190,7 +1190,7 @@ def conduct_stop_wait():
         ctl.write_status(state="paused", task=(f"Conduct cool-down until {info.get('until_text')} ({info.get('why')})"
                                                if info.get("until") else
                                                f"Conduct safety stop ({info.get('score')}/100 <= {info.get('limit')})"))
-        if time.time() - last > 3 * 3600 and not info.get("until"):
+        if time.time() - last > 2 * 3600 and not info.get("until"):    # v486: every 2 hours (was 3) - the stop ends by itself above the limit
             last = time.time()
             try:
                 g = get_game()
@@ -1725,7 +1725,7 @@ def get_game():
 
 TASK_STATE_FILE = os.path.join(BASE, "task_state.json")
 # activities that run on their own timer: a random interval between two numbers (minutes)
-DEFAULT_EVERY = {"collect_city": [30, 60], "daily_objectives": [480, 480], "alliance_tech": [120, 120], "alliance_gifts": [120, 180],
+DEFAULT_EVERY = {"conduct_watch": [110, 130], "collect_city": [30, 60], "daily_objectives": [480, 480], "alliance_tech": [120, 120], "alliance_gifts": [120, 180],
                  "tavern": [8, 10], "sunset_canyon": [120, 180], "hunt_guardians": [60, 90], "merchant": [30, 45],
                  "heal": [30, 45], "research": [30, 45], "build_upgrade": [30, 45], "upgrade_city_hall": [30, 45], "read_mail": [20, 30], "read_profile": [60, 90], "read_characters": [720, 720], "read_marches": [15, 20], "materials": [60, 90], "read_commanders": [10080, 10080], "events": [120, 150]}
 DAILY_ONCE = {"vip_chests", "vip_shop", "tavern_legendary"}     # v67: once per game day (UTC); the day is stored in task_state

@@ -6640,9 +6640,23 @@ def _char_cards(img):
             continue                                              # no name line above: not a character card
         power = re.sub(r"[^\d]", "", min(below, key=lambda o: o[1])[4]) if below else ""
         power = f"{int(power):,}" if power else ""
-        ax, ay = int(b[0] - 0.045 * w), int(b[1] + 0.005 * h)  # avatar circle left of the text
+        ax, ay = int(b[0] - 0.045 * w), int(b[1] + 0.005 * h)  # (old place: kept for the green "current" tick below)
         r = int(0.03 * w)
-        crop = img[max(0, ay - r):ay + r, max(0, ax - r):ax + r]
+        # v486: the portrait was cut 12 px too far left and too high (half blue card, half face). The circle is
+        # looked for left of the kingdom line; without one, the measured place is used (0.033 w left, line centre).
+        cx, cy, cr = int(b[0] - 0.033 * w), int((b[1] + b[3]) / 2 + 0.004 * h), int(0.024 * w)
+        try:
+            rx0, ry0 = max(0, cx - int(0.045 * w)), max(0, cy - int(0.06 * h))
+            roi = img[ry0:cy + int(0.06 * h), rx0:cx + int(0.03 * w)]
+            cc = cv2.HoughCircles(cv2.medianBlur(cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY), 3), cv2.HOUGH_GRADIENT, 1.2, 20,
+                                  param1=120, param2=22, minRadius=int(0.019 * w), maxRadius=int(0.028 * w))
+            if cc is not None:
+                k = min(cc[0], key=lambda k: (k[0] + rx0 - cx) ** 2 + (k[1] + ry0 - cy) ** 2)
+                if abs(k[0] + rx0 - cx) < 0.02 * w and abs(k[1] + ry0 - cy) < 0.03 * h:
+                    cx, cy, cr = int(k[0] + rx0), int(k[1] + ry0), int(k[2] * 1.2)
+        except Exception:
+            pass
+        crop = img[max(0, cy - cr):cy + cr, max(0, cx - cr):cx + cr]
         av = ""
         if crop.size:
             ok, buf = cv2.imencode(".jpg", cv2.resize(crop, (56, 56)), [cv2.IMWRITE_JPEG_QUALITY, 70])
