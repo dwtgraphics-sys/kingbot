@@ -2644,6 +2644,9 @@ def _clean_amount(line, plain=False):
     return int(float(num) * {None: 1, "K": 1e3, "M": 1e6, "B": 1e9}[unit])
 
 
+_RES_SLIP = {}
+
+
 def parse_resources(img, prev=None, tag="res_bar"):
     """v483: OCR the resource bar of ONE picture -> (resources dict or {}, ocr lines, error text).
     No side effects on control, so the observer process can use it while the main bot works.
@@ -2676,8 +2679,17 @@ def parse_resources(img, prev=None, tag="res_bar"):
         pv, nv = prev.get(k), res.get(k)                     # dropped food by 300M in the stats
         if isinstance(pv, (int, float)) and pv > 1_000_000 and isinstance(nv, (int, float)) \
                 and (nv < pv * 0.4 or nv > pv * 2.5):
+            rep = _RES_SLIP.setdefault(k, [None, 0])           # v495: the same "slip" 3 times in a row is the truth
+            rep[1] = rep[1] + 1 if rep[0] and 0.85 < nv / max(rep[0], 1) < 1.18 else 1   # (another character's city:
+            rep[0] = nv                                          # W85's 89M was kept for IJ21's 1.5M all day, 2 Dec)
+            if rep[1] >= 3:
+                log(f"  resources: {k} read as {nv:,} three times (was {pv:,}) - taking the new value")
+                rep[1] = 0
+                continue
             log(f"  ? resources: {k} read as {nv:,} (was {pv:,}) - looks like an OCR slip, keeping {pv:,}")
             res[k] = pv
+        elif k in _RES_SLIP:
+            _RES_SLIP[k][1] = 0
     return res, lines, ""
 
 
@@ -3490,13 +3502,21 @@ def daily_objectives(g, sleep):
         """Press green CLAIM buttons while the list keeps changing."""
         done, stuck = 0, 0
         for _ in range(limit):
-            before = g.screenshot()
-            gs = _greens(before)
-            if not gs:
-                c = g.find_image("btn_claim_obj", 0.8, img=before)
-                if not c:
+            gs, before = [], None
+            for attempt in range(3):                             # a reward card / animation hides the list for a moment
+                before = g.screenshot()
+                gs = _greens(before)
+                if gs:
                     break
-                gs = [c[0]]
+                c = g.find_image("btn_claim_obj", 0.8, img=before)
+                if c:
+                    gs = [c[0]]
+                    break
+                sleep(1.5)
+                if attempt == 1:
+                    g.click_rel(0.47, 0.215); sleep(1.0)         # tap the window title: closes a reward card
+            if not gs:
+                break
             g.click_rel(*gs[0]); sleep(1.4)
             after = g.screenshot()
             hh, ww = after.shape[:2]
