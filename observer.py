@@ -247,7 +247,15 @@ def main():
         except Exception:
             pass
 
-        key = json.dumps([screen, res, panels.get("at")], sort_keys=True, default=str)
+        strm = None                                           # v506: the live stream's state, so the dashboard
+        try:                                                  # hears "ON" in seconds, not with the next status upload
+            sp = os.path.join(BASE, "stream_status.json")
+            if os.path.isfile(sp):
+                with open(sp, encoding="utf-8") as f:
+                    strm = json.load(f)
+        except Exception:
+            strm = None
+        key = json.dumps([screen, res, panels.get("at"), (strm or {}).get("active"), (strm or {}).get("reason")], sort_keys=True, default=str)
         due = (key != last_doc_key and t0 - last_up >= UP_MIN) or t0 - last_up >= UP_BEAT
         if due:
             last_up, last_doc_key = t0, key
@@ -256,6 +264,8 @@ def main():
                        "v": VERSION, "screen": screen, "frozen_s": state["frozen_s"], "ocr_fail": ocr_fail,
                        "started": getattr(main, "_t0", None), "resources_age": int(time.time() - res_ts) if res_ts else None},
                    "resources": res, "city": panels.get("city") or {}}
+            if isinstance(strm, dict):
+                doc["stream"] = strm
             up.put(doc)
 
         time.sleep(max(0.5, TICK - (time.time() - t0)))
