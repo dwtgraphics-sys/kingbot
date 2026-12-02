@@ -896,6 +896,7 @@ def recover_screen(g=None, tries=4):
                 log("  ! screen not recognised (no X / BACK found) - waiting 3 s and looking again (no ESC)")
                 time.sleep(3)
                 continue
+            cover_check(g)                                   # v490: another program in front -> 'game covered'
             log("  ! screen not recognised (no X / BACK found) - leaving it as it is")
             _unknown_screen_note()
             return False
@@ -2581,3 +2582,32 @@ def save_json(path, data):
                 pass
     log(f"  ! could not save {os.path.basename(path)}: {last!r}")
     return False
+
+
+_COVER_SEEN = {"at": 0.0}
+
+
+def cover_check(g=None):
+    """v488/v490: 2 Dec, vps-04: Chrome (a Facebook log-in page) lay in front of the game; every activity saw
+    Chrome, found nothing it knew and reported 'screen not recognised' / 'profile did not open'. When the window
+    in front belongs to another program the game is lifted once; if it stays covered the round stops as
+    'game covered' (the bot waits 2 min, one owner note an hour). Nothing is clicked or typed in that window."""
+    try:
+        cur = CURRENT_GAME[0] or g
+        hw = getattr(cur, "hwnd", 0)
+        fg = foreground_window()
+        if not hw or not fg or _same_owner(fg, hw):
+            return
+        name = _win_name(fg) or "?"
+        if time.time() - _COVER_SEEN["at"] > 60:
+            _COVER_SEEN["at"] = time.time()
+            log(f"  ! another program is in front of the game ({name}) - lifting the game")
+        _lift(hw); time.sleep(1.0)
+        fg = foreground_window()
+        if fg and not _same_owner(fg, hw):
+            raise GameCovered(f"the game window is covered by another window ({name}) and could not be "
+                              "brought to the front")
+    except GameCovered:
+        raise
+    except Exception:
+        pass

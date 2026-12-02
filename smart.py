@@ -6525,27 +6525,8 @@ def _ocr_find(img, words, area=None, avoid=("delete", "unbind", "remove", "erase
 
 
 def _cover_check(g):
-    """v488: 2 Dec, vps-04: Chrome (a Facebook log-in page) lay in front of the game; the bot looked at Chrome,
-    found no profile and reported it 9 times. When the window in front belongs to another program the game is
-    lifted once; if it stays covered the round stops as 'game covered' (wait 2 min, one owner note an hour)."""
     import common
-    try:
-        cur = common.CURRENT_GAME[0] or g
-        hw = getattr(cur, "hwnd", 0)
-        fg = common.foreground_window()
-        if not hw or not fg or common._same_owner(fg, hw):
-            return
-        name = common._win_name(fg) or "?"
-        log(f"  ! another program is in front of the game ({name}) - lifting the game")
-        common._lift(hw); time.sleep(1.0)
-        fg = common.foreground_window()
-        if fg and not common._same_owner(fg, hw):
-            raise common.GameCovered(f"the game window is covered by another window ({name}) and could not be "
-                                     "brought to the front")
-    except common.GameCovered:
-        raise
-    except Exception:
-        pass
+    common.cover_check(g)                                # v490: shared with recover_screen
 
 
 class NoProfile(Exception):
