@@ -1027,6 +1027,13 @@ def find_window():
             cls = window_class(hwnd)
             if cls in ("CabinetWClass", "ExploreWClass", "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"):
                 return True
+            # v484: a browser tab called "Rise of Kingdoms | Facebook - Google Chrome" was taken for the game after
+            # the real game had been closed (2 Dec): for 6 hours the bot resized and "played" that web page and the
+            # game was never started again. A browser / web-app window is never the game.
+            if cls.startswith(("Chrome_WidgetWin", "Mozilla", "ApplicationFrame", "IEFrame", "OperaWindow")) \
+                    or any(k in buf.value for k in (" - Google Chrome", " - Microsoft Edge", " - Mozilla Firefox",
+                                                    "| Facebook", " - Opera", " - Brave")):
+                return True
             if buf.value.startswith("RISE OF KINGDOMS") and cls != "UnityWndClass":
                 return True      # the launcher, not the game
             r = wintypes.RECT()

@@ -28,13 +28,13 @@ LIVE_FILE = os.path.join(BASE, "live_state.json")
 PID_FILE = os.path.join(BASE, "observer.pid")
 LOG_FILE = os.path.join(BASE, "observer.log")
 
-TICK = 4              # seconds between pictures
+TICK = 10             # seconds between pictures (v484: was 4 - as light on the game window as possible)
 READ_EVERY = 12       # a resource reading at most this often
 UP_MIN = 20           # an upload at most this often (one GET + one PUT on GitHub)
 UP_BEAT = 150         # ... and at least this often (heartbeat) while the game is fine
 FROZEN_AFTER = 420    # an identical picture for this long = the game hangs (the city always moves a little)
 STALE = 300           # the bot has not written live_state.json for this long -> it is gone, stop
-VERSION = 1
+VERSION = 2
 
 
 def _log(msg):
@@ -106,6 +106,11 @@ class Eyes:
         _x, _y, w, h = c.client_rect(self.hwnd)
         if w < 200 or h < 200:
             return None, "no_window"
+        try:                                             # v484: never ask a window that is not answering for a picture
+            if c.user32.IsHungAppWindow(self.hwnd):
+                return None, "not_responding"
+        except Exception:
+            pass
         fr = c._printwindow_safe(self.hwnd, w, h)
         if fr is None:
             return None, "no_capture"
@@ -205,9 +210,11 @@ def main():
                 sig, same_since = s, t0
             elif t0 - same_since > FROZEN_AFTER:
                 st = "frozen"
+        if st == "ok" and ocr_fail >= 20:               # v484: a picture that never shows the resource bar for minutes is not
+            st = "unreadable"                            # the game as we know it (2 Dec: a web page was "ok" for 6 hours)
         screen = st
 
-        if st == "ok" and t0 - last_read >= READ_EVERY:
+        if st in ("ok", "unreadable") and t0 - last_read >= READ_EVERY:
             last_read = t0
             try:
                 r, lines, err = smart.parse_resources(fr, res_prev, tag="res_bar_obs")
