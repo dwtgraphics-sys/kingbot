@@ -3569,7 +3569,8 @@ def daily_objectives(g, sleep):
                 g.click_rel(*gs[-1]); sleep(2.2)
                 chests += 1
             g.click_rel(0.47, 0.215); sleep(1.0)                 # close whatever card is open (window title)
-    log(f"  daily_objectives: {n} reward(s) claimed, {chests} activity chest(s) opened")
+    log(f"  daily_objectives: {n} reward(s) claimed, the 5 activity chests tapped (a ready chest pays out on the tap"
+        + (f"; {chests} asked for CLAIM" if chests else "") + ")")
     recover_screen(g)
     return True
 
