@@ -82,7 +82,10 @@ def _discord(url, text, photo):
     urllib.request.urlopen(req, timeout=30, context=ctx).read()
 
 
-def _send(text, photo):
+MAIL_BACKUP = ("on_attack", "on_captcha", "on_server_offline", "bot_incident", "conduct_low", "test")
+
+
+def _send(text, photo, event=""):
     sent = []
     try:
         import telegram_link
@@ -106,6 +109,13 @@ def _send(text, photo):
             sent.append("discord")
     except Exception as e:
         log(f"  ! alert: discord failed: {e!r}")
+    if not sent and event in MAIL_BACKUP:              # v491: Telegram refused (401) or no channel - the owner
+        try:                                           # still hears about the critical ones by e-mail
+            import mailer
+            if mailer.alert("alert_" + event, LABEL.get(event, event), text):
+                sent.append("e-mail")
+        except Exception as e:
+            log(f"  ! alert: e-mail failed: {e!r}")
     log(f"  alert sent ({', '.join(sent) or 'no channel configured'})")
 
 
@@ -126,9 +136,9 @@ def fire(event, detail="", screenshot=True, wait=False):
         except Exception:
             photo = None
     if wait:
-        _send(text, photo)
+        _send(text, photo, event)
     else:
-        threading.Thread(target=_send, args=(text, photo), daemon=True).start()
+        threading.Thread(target=_send, args=(text, photo, event), daemon=True).start()
     return True
 
 
