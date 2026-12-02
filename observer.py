@@ -210,7 +210,7 @@ def main():
                 sig, same_since = s, t0
             elif t0 - same_since > FROZEN_AFTER:
                 st = "frozen"
-        if st == "ok" and ocr_fail >= 20:               # v484: a picture that never shows the resource bar for minutes is not
+        if st == "ok" and ocr_fail >= 50:               # v487 (was 20: panels cover the bar for minutes) v484: a picture that never shows the resource bar for minutes is not
             st = "unreadable"                            # the game as we know it (2 Dec: a web page was "ok" for 6 hours)
         screen = st
 
