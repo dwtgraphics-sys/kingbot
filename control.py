@@ -51,7 +51,7 @@ TOKEN_FILE = r"C:\RisBot\github_token.txt"
 ALLOWED_KEYS = {"use_presets", 
     "running", "telegram", "loop_minutes", "tasks", "run_now", "shot_request", "sent_at",
     "schedule", "probe_request", "daily_pause", "action_request", "freeze_until",
-    "presets", "char_rotation", "keep_screen", "stream",
+    "presets", "char_rotation", "keep_screen", "stream", "observer",
     # v227: dashboard sections that were read by the bot but dropped here before
     "march_control", "commander_presets", "smart_schedule", "events_hunter", "merchant_tavern",
     "relogin_cooldown_min", "conduct_min", "schedule_profiles",
@@ -139,7 +139,8 @@ def _write_live(data=None, info=None):
         cur = load_json(LIVE_FILE, {}) if os.path.isfile(LIVE_FILE) else {}
         if data is not None:
             cur.update(running=bool(data.get("running", True)), freeze_until=data.get("freeze_until"),
-                       stream=data.get("stream") if isinstance(data.get("stream"), dict) else {})
+                       stream=data.get("stream") if isinstance(data.get("stream"), dict) else {},
+                       observer=data.get("observer") if isinstance(data.get("observer"), dict) else {})
         if info:
             cur.update({k: info.get(k) for k in ("state", "task") if k in info})
         import time as _t
@@ -193,6 +194,52 @@ def _gh_request(path, method="GET", payload=None):
         return None
 
 _ISO_WARN = {"at": 0.0}
+
+_OBS_PUSH = {"key": None}
+OBS_STATE_FILE = os.path.join(BASE_DIR, "observer_state.json")
+OBS_IN_FILE = os.path.join(BASE_DIR, "observer_in.json")
+
+
+def observer_push():
+    """v483: hand the panel results the main bot already read (marches, queue monitor) to the observer process.
+    A small local file; the observer uploads it on its own, so the dashboard gets it without waiting for this
+    loop's next status upload. Only written when something new was read."""
+    try:
+        keys = ("marches", "deployed_marches", "marches_at", "marches_read_utc", "marches_max",
+                "deployed_marches_summary", "qm", "queues", "queues_at")
+        c = {k: CITY[k] for k in keys if k in CITY}
+        if not c:
+            return
+        qa = (c.get("qm") or {}).get("at") if isinstance(c.get("qm"), dict) else None
+        key = [c.get("marches_at"), c.get("marches_read_utc"), qa, c.get("queues_at")]
+        if key == _OBS_PUSH["key"]:
+            return
+        _OBS_PUSH["key"] = key
+        for k in ("marches", "deployed_marches"):             # a copy without the portraits (small file); CITY stays as it is
+            if isinstance(c.get(k), list):
+                c[k] = [{kk: vv for kk, vv in a.items() if kk != "avatar"} if isinstance(a, dict) else a for a in c[k]]
+        tmp = OBS_IN_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"at": key, "city": c}, f, ensure_ascii=False)
+        os.replace(tmp, OBS_IN_FILE)
+    except Exception:
+        pass
+
+
+def observer_info():
+    """v483: what the observer process says about itself, for status.json -> observer."""
+    try:
+        d = load_json(OBS_STATE_FILE, None) if os.path.isfile(OBS_STATE_FILE) else None
+        if not isinstance(d, dict):
+            return None
+        import time as _t
+        return {"screen": d.get("screen"), "age_s": int(_t.time() - float(d.get("ts") or 0)),
+                "frozen_s": d.get("frozen_s"), "ocr_fail": d.get("ocr_fail"), "v": d.get("v"),
+                "resources_age_s": int(_t.time() - float(d.get("resources_ts") or 0)) if d.get("resources_ts") else None,
+                "upload_ok_age_s": d.get("upload_ok_age"), "upload_fails": d.get("upload_fails")}
+    except Exception:
+        return None
+
 
 
 def _gh_put_bytes(path, raw_bytes, message):
@@ -483,6 +530,13 @@ class Control:
         info.setdefault("sys", _sys_stats())
         self.last = dict(info, version=local_version(), updated=_now())
         _write_live(None, info)
+        observer_push()
+        try:
+            oi = observer_info()
+            if oi:
+                info.setdefault("observer", oi)
+        except Exception:
+            pass
         st = load_json(STREAM_FILE, None) if os.path.isfile(STREAM_FILE) else None
         if isinstance(st, dict):
             info.setdefault("stream", st)

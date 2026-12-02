@@ -809,6 +809,7 @@ def idle(sec, **status):
         attack_watch()
         session_watch()
         stream_keeper()
+        observer_keeper()
         rn = (ctl.data or {}).get("run_now")
         if rn and rn != getattr(ctl, "run_now_done", None):
             ctl.run_now_done = rn
@@ -937,6 +938,57 @@ def stream_keeper(force=False):
         log("  stream: stream_bot.py started (live stream follows the dashboard)")
     except Exception as e:
         log(f"  ! stream keeper failed: {e!r}")
+
+
+_OBS_LAST = [0.0]
+
+
+def observer_keeper(force=False):
+    """v483: the observer (observer.py) is a second, read-only program: it photographs the game window, reads the
+    resource counters and uploads its own status file, so the dashboard stays fresh while this loop is busy.
+    Here we only make sure it runs (at most once a minute), restart it when its file changed, and leave it off
+    when the dashboard switched it off (settings -> observer.enabled == false)."""
+    import subprocess, sys
+    if not force and time.time() - _OBS_LAST[0] < 60:
+        return
+    _OBS_LAST[0] = time.time()
+    try:
+        if ((ctl.data or {}).get("observer") or {}).get("enabled") is False:
+            return                                           # it stops by itself (reads the same switch)
+        pid_file = os.path.join(BASE, "observer.pid")
+        try:
+            pid = int(open(pid_file, encoding="utf-8").read().strip())
+        except Exception:
+            pid = 0
+        if pid:
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True,
+                                 text=True, timeout=15, creationflags=0x08000000).stdout
+            if str(pid) in out:
+                try:
+                    import hashlib
+                    h = hashlib.sha1(open(os.path.join(BASE, "observer.py"), "rb").read()).hexdigest()
+                    hf = os.path.join(BASE, "observer.sha1")
+                    try:
+                        old_h = open(hf, encoding="utf-8").read().strip()
+                    except Exception:
+                        old_h = ""
+                    if old_h != h:
+                        open(hf, "w", encoding="utf-8").write(h)
+                        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=30,
+                                       creationflags=0x08000000)
+                        log("  observer: observer.py was updated - restarting it")
+                        pid = 0
+                except Exception:
+                    pass
+                if pid:
+                    return
+        exe = sys.executable
+        w = os.path.join(os.path.dirname(exe), "pythonw.exe")
+        subprocess.Popen([w if os.path.exists(w) else exe, os.path.join(BASE, "observer.py")], cwd=BASE,
+                         creationflags=0x00000008 | 0x08000000 | 0x00004000)
+        log("  observer: observer.py started (read-only eyes: resources, screen state, own upload)")
+    except Exception as e:
+        log(f"  ! observer keeper failed: {e!r}")
 
 
 # ---------------- v145: keep the screen alive after Remote Desktop disconnects (tscon to console) ----------------
@@ -2121,7 +2173,7 @@ def one_round(settings):
     g.focus()
     recover_screen(g)
     try:
-        smart.read_resources(g)
+        smart.read_resources(g, force=False)                 # v483: the observer's fresh reading is enough
         ctl.write_status(state="working", task="reading resources")
         try:
             smart.read_queues(g, sleep)                      # v69: city queues for the dashboard
@@ -2727,6 +2779,7 @@ def main():
             no_sleep()
             session_watch()                                  # v170: bring a disconnected screen back first
             stream_keeper()
+            observer_keeper()
             t_round = time.time()
             try:
                 try:

@@ -2604,12 +2604,13 @@ def _clean_amount(line, plain=False):
     return int(float(num) * {None: 1, "K": 1e3, "M": 1e6, "B": 1e9}[unit])
 
 
-def read_resources(g, sleep=None):
-    """OCR the resource bar (Windows built-in OCR). Updates control.RESOURCES and returns the dict."""
-    import cv2, subprocess, time as _t
+def parse_resources(img, prev=None, tag="res_bar"):
+    """v483: OCR the resource bar of ONE picture -> (resources dict or {}, ocr lines, error text).
+    No side effects on control, so the observer process can use it while the main bot works.
+    prev = the last good reading (one misread digit must not swing a value)."""
+    import cv2
     from common import BASE
-    img = g.screenshot()
-    path = os.path.join(BASE, "claude_out", "res_bar.png")
+    path = os.path.join(BASE, "claude_out", tag + ".png")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     cv2.imwrite(path, _bar_image(img))
     try:
@@ -2618,28 +2619,53 @@ def read_resources(g, sleep=None):
                            capture_output=True, encoding="utf-8", errors="replace", timeout=40, creationflags=0x08000000)
         out, err = r.stdout, r.stderr
     except Exception as e:
-        log(f"  ! read_resources: OCR failed: {e!r}")
-        return {}
+        return {}, [], f"OCR failed: {e!r}"
     if "NO_OCR_ENGINE" in out:
-        log("  ! read_resources: Windows OCR is not available on this server")
-        return {}
+        return {}, [], "NO_OCR_ENGINE"
     lines = [l.strip() for l in out.splitlines() if l.strip() and any(c.isdigit() for c in l)]
     vals = [_clean_amount(l if i != 4 else (l.split() or [l])[0], plain=(i == 4)) for i, l in enumerate(lines)]   # gems: first number only
     vals = [v for v in vals if v is not None]
-    if len(vals) == 5:
-        big = [v for v in vals[:4] if v >= 1000]
-        unit = 1e6 if big and min(big) >= 1e6 else 1e3 if big else 1e6
-        vals = [int(v * unit) if i < 4 and v < 1000 else v for i, v in enumerate(vals)]   # unit lost by OCR
-        res = dict(zip(RES_NAMES, vals))
-        import control
-        prev = dict(control.RESOURCES)                       # v295: one misread digit ('020.8M' for 320.8M)
-        if prev.get("read_at"):                              # dropped food by 300M in the stats
-            for k in RES_NAMES:
-                pv, nv = prev.get(k), res.get(k)
-                if isinstance(pv, (int, float)) and pv > 1_000_000 and isinstance(nv, (int, float)) \
-                        and (nv < pv * 0.4 or nv > pv * 2.5):
-                    log(f"  ? resources: {k} read as {nv:,} (was {pv:,}) - looks like an OCR slip, keeping {pv:,}")
-                    res[k] = pv
+    if len(vals) != 5:
+        return {}, lines, (err or "").strip()[:120]
+    big = [v for v in vals[:4] if v >= 1000]
+    unit = 1e6 if big and min(big) >= 1e6 else 1e3 if big else 1e6
+    vals = [int(v * unit) if i < 4 and v < 1000 else v for i, v in enumerate(vals)]   # unit lost by OCR
+    res = dict(zip(RES_NAMES, vals))
+    prev = prev or {}
+    for k in RES_NAMES:                                      # v295: one misread digit ('020.8M' for 320.8M)
+        pv, nv = prev.get(k), res.get(k)                     # dropped food by 300M in the stats
+        if isinstance(pv, (int, float)) and pv > 1_000_000 and isinstance(nv, (int, float)) \
+                and (nv < pv * 0.4 or nv > pv * 2.5):
+            log(f"  ? resources: {k} read as {nv:,} (was {pv:,}) - looks like an OCR slip, keeping {pv:,}")
+            res[k] = pv
+    return res, lines, ""
+
+
+def read_resources(g, sleep=None, force=True):
+    """OCR the resource bar (Windows built-in OCR). Updates control.RESOURCES and returns the dict.
+    v483: force=False -> when the observer process read the bar less than 40 s ago, take its reading (no OCR here)."""
+    import time as _t
+    import control
+    if not force:
+        try:
+            ob = _observer_resources(40)
+            if ob:
+                control.RESOURCES.clear(); control.RESOURCES.update(ob)
+                try:
+                    _gem_day(gems_now=ob.get("gems"))
+                    _stats_resources(ob)
+                except Exception as e:
+                    log(f"  ! stats: {e!r}")
+                log("  resources (from the observer): " + ", ".join(f"{k} {ob[k]:,}" for k in RES_NAMES))
+                return ob
+        except Exception:
+            pass
+    img = g.screenshot()
+    res, lines, err = parse_resources(img, dict(control.RESOURCES))
+    if err == "NO_OCR_ENGINE":
+        log("  ! read_resources: Windows OCR is not available on this server")
+        return {}
+    if res:
         res["read_at"] = _t.strftime("%Y-%m-%d %H:%M")
         res["ocr"] = " | ".join(lines)[:120]
         control.RESOURCES.clear(); control.RESOURCES.update(res)
@@ -2653,8 +2679,22 @@ def read_resources(g, sleep=None):
             log(f"  ! stats: {e!r}")
         log("  resources: " + ", ".join(f"{k} {res[k]:,}" for k in RES_NAMES) + f"   (OCR: {res['ocr']})")
         return res
-    log(f"  ! read_resources: could not read the bar (OCR lines: {lines[:6]} {err.strip()[:120]})")
+    log(f"  ! read_resources: could not read the bar (OCR lines: {lines[:6]} {err})")
     return {}
+
+
+def _observer_resources(max_age_s):
+    """v483: the observer's latest resource reading when it is fresh enough, else None."""
+    import json, time as _t
+    from common import BASE
+    f = os.path.join(BASE, "observer_state.json")
+    if not os.path.isfile(f):
+        return None
+    d = json.load(open(f, encoding="utf-8"))
+    r = d.get("resources") or {}
+    if not r or _t.time() - float(d.get("resources_ts") or 0) > max_age_s or d.get("screen") not in ("ok",):
+        return None
+    return dict(r)
 
 
 # ---------------- v105: day stats (30-day history), notifications, Telegram push ----------------
