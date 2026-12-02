@@ -3456,20 +3456,22 @@ def vip_chests(g, sleep):
                 return False
             b_, g_, r_ = [float(a[:, :, k].mean()) for k in range(3)]
             return g_ > r_ + 35 and g_ > b_ + 35
-        if y > 0.26:                                         # v503: the points chest is in the window's top strip
+        if y > 0.42:                                         # v504: the points chest is above the two panels
             return False
         return bool(_red_badges(img, max(0.0, x - 0.08), min(1.0, x + 0.08), max(0.0, y - 0.09), y + 0.01))   # a round red dot
 
     for kind, names, box, label in (("free", ("vip_free_claim2", "vip_free_claim"), (0.55, 0.33, 0.90, 0.62), "FREE EVERY DAY chest"),
-                                    ("daily", ("vip_daily_claim", "vip_daily_chest2"), (0.58, 0.08, 0.95, 0.24), "daily points chest")):
+                                    ("daily", ("vip_daily_claim", "vip_daily_chest2"), (0.58, 0.08, 0.95, 0.42), "daily points chest")):
         spot = _find_btn(names, box)
         if not spot and kind == "daily":                      # v492: no picture / word matched (another window size):
             try:                                              # the chest that is ready carries a red dot in the top
-                # v503: only the strip with "Consecutive Login Days" - a wider search took the red of the paid SPECIAL
-                # offer below for the dot and pressed there (W85, 2 Dec 21:58). Never below y 0.21.
-                dots = _red_badges(g.screenshot(), 0.60, 0.80, 0.09, 0.21)
+                # v504: the header row of the window (Today's Points / Consecutive Login Days / chest). On the small
+                # window it lies at y 0.26-0.37 (W85's picture, 2 Dec) - the v503 strip 0.09-0.21 was above the window,
+                # and before it the press went 0.03 under the dot = under the CLAIM label, so nothing was taken.
+                # The paid SPECIAL offer starts at y 0.55 and is never reached. The chest itself is pressed.
+                dots = _red_badges(g.screenshot(), 0.58, 0.85, 0.08, 0.42)
                 if dots:
-                    spot = (dots[0][0] - 0.03, dots[0][1] + 0.03)
+                    spot = (dots[0][0] - 0.015, dots[0][1] + 0.012)
                     log(f"    vip_chests: daily points chest found by its red dot at {spot[0]:.3f},{spot[1]:.3f}")
             except Exception:
                 pass
