@@ -3486,12 +3486,12 @@ def daily_objectives(g, sleep):
     except Exception:
         pass
 
-    def _greens(img=None):
-        """Green CLAIM buttons of the list (right side of the window), top to bottom -> [(x, y)] relative."""
+    def _greens(img=None, box=(0.55, 0.82, 0.22, 0.88)):
+        """Green CLAIM buttons inside box (x1, x2, y1, y2; default: the right side of the list), top to bottom."""
         import numpy as np
         im = g.screenshot() if img is None else img
         hh, ww = im.shape[:2]
-        X1, X2, Y1, Y2 = int(0.55 * ww), int(0.82 * ww), int(0.22 * hh), int(0.88 * hh)
+        X1, X2, Y1, Y2 = int(box[0] * ww), int(box[1] * ww), int(box[2] * hh), int(box[3] * hh)
         c = im[Y1:Y2, X1:X2].astype("int16")
         bl, gr, rd = c[:, :, 0], c[:, :, 1], c[:, :, 2]
         mask = ((gr > 130) & (gr > rd + 60) & (gr > bl + 60)).astype("uint8") * 255
@@ -3553,19 +3553,18 @@ def daily_objectives(g, sleep):
         n += _claim_page(30)
         # the activity chests 20 / 40 / 60 / 80 / 100 on the bar (a ready one glows; it has no red dot). Each is
         # tapped: a ready chest pays out at once or shows a card with CLAIM, the others only show what is inside.
-        for cx in (0.349, 0.438, 0.538, 0.632, 0.724):
-            b0 = g.screenshot()
+        for i, cx in enumerate((0.349, 0.438, 0.538, 0.632, 0.724)):
             g.click_rel(cx, 0.345); sleep(1.8)
-            gs = _greens()
-            if gs and not any(abs(q[1] - k[1]) < 0.02 and abs(q[0] - k[0]) < 0.02 for q in gs for k in _greens(b0)):
-                g.click_rel(*gs[0]); sleep(2.0)                  # a CLAIM that was not there before: the chest card
+            shot = g.screenshot()
+            if i == 0:
+                try:
+                    cv2.imwrite(os.path.join(BASE, "claude_out", "objectives_chest.png"), shot)
+                except Exception:
+                    pass
+            gs = _greens(shot, (0.30, 0.70, 0.40, 0.85))         # the chest card's CLAIM is in the middle of the screen
+            if gs:
+                g.click_rel(*gs[-1]); sleep(2.2)
                 chests += 1
-            else:
-                hh, ww = b0.shape[:2]
-                bar0 = b0[int(0.30 * hh):int(0.40 * hh), int(0.30 * ww):int(0.76 * ww)]
-                bar1 = g.screenshot()[int(0.30 * hh):int(0.40 * hh), int(0.30 * ww):int(0.76 * ww)]
-                if float(cv2.absdiff(bar0, bar1).mean()) > 2.5:  # the glow went away / a reward flew: it was opened
-                    chests += 1
             g.click_rel(0.47, 0.215); sleep(1.0)                 # close whatever card is open (window title)
     log(f"  daily_objectives: {n} reward(s) claimed, {chests} activity chest(s) opened")
     recover_screen(g)
