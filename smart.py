@@ -3454,6 +3454,11 @@ def daily_objectives(g, sleep):
     import cv2
     from common import BASE, screen_is_clear
     recover_screen(g)
+    try:                                                      # v497: the Queue Overview panel lies over the quests button
+        import queue_manager as _qm                           # (the taps went into the panel and a building, 2 Dec 19:41)
+        _qm.close_panel(g, sleep)
+    except Exception as e:
+        log(f"    (queue panel close failed: {e!r})")
     spots = []
     try:
         hit = find_icon(g, "icon_quests", min_scale=0.15, max_scale=1.2, steps=22, threshold=0.62)
