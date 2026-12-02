@@ -3544,7 +3544,10 @@ def daily_objectives(g, sleep):
 
     n = _claim_page(60)                                          # the page the window opens on (quests)
     chests = 0
-    for tx, ty in _tabs()[1:3] or []:                            # the other flags: Daily Objectives
+    # the second flag on the window's left edge is Daily Objectives. Its place is fixed (the window is centred); the
+    # red numbers are not a safe guide - a 3-digit one ("418") is too wide to count as a dot and the flag was skipped.
+    tb = [t for t in _tabs() if t[1] > 0.40][:1] or [(0.205, 0.458)]
+    for tx, ty in tb:
         g.click_rel(tx, ty); sleep(2.5)
         try:
             cv2.imwrite(os.path.join(BASE, "claude_out", "objectives_tab.png"), g.screenshot())
