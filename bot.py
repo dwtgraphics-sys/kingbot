@@ -940,24 +940,22 @@ def stream_keeper(force=False):
         log(f"  ! stream keeper failed: {e!r}")
 
 
-_OBS_LAST = [0.0]
+_HELPER_LAST = {}
 
 
-def observer_keeper(force=False):
-    """v483: the observer (observer.py) is a second, read-only program: it photographs the game window, reads the
-    resource counters and uploads its own status file, so the dashboard stays fresh while this loop is busy.
-    Here we only make sure it runs (at most once a minute), restart it when its file changed, and leave it off
-    when the dashboard switched it off (settings -> observer.enabled == false)."""
+def helper_keeper(name, what, force=False):
+    """v488: keeps one helper program running (observer.py, doctor.py): started when it is not there, restarted
+    when its file changed (an update), left off when the dashboard switched it off (settings -> <name>.enabled
+    == false; the helper reads the same switch and stops by itself). Looked at once a minute at most."""
     import subprocess, sys
-    if not force and time.time() - _OBS_LAST[0] < 60:
+    if not force and time.time() - _HELPER_LAST.get(name, 0) < 60:
         return
-    _OBS_LAST[0] = time.time()
+    _HELPER_LAST[name] = time.time()
     try:
-        if ((ctl.data or {}).get("observer") or {}).get("enabled") is False:
-            return                                           # it stops by itself (reads the same switch)
-        pid_file = os.path.join(BASE, "observer.pid")
+        if ((ctl.data or {}).get(name) or {}).get("enabled") is False:
+            return
         try:
-            pid = int(open(pid_file, encoding="utf-8").read().strip())
+            pid = int(open(os.path.join(BASE, name + ".pid"), encoding="utf-8").read().strip())
         except Exception:
             pid = 0
         if pid:
@@ -966,8 +964,8 @@ def observer_keeper(force=False):
             if str(pid) in out:
                 try:
                     import hashlib
-                    h = hashlib.sha1(open(os.path.join(BASE, "observer.py"), "rb").read()).hexdigest()
-                    hf = os.path.join(BASE, "observer.sha1")
+                    h = hashlib.sha1(open(os.path.join(BASE, name + ".py"), "rb").read()).hexdigest()
+                    hf = os.path.join(BASE, name + ".sha1")
                     try:
                         old_h = open(hf, encoding="utf-8").read().strip()
                     except Exception:
@@ -976,7 +974,7 @@ def observer_keeper(force=False):
                         open(hf, "w", encoding="utf-8").write(h)
                         subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=30,
                                        creationflags=0x08000000)
-                        log("  observer: observer.py was updated - restarting it")
+                        log(f"  {name}: {name}.py was updated - restarting it")
                         pid = 0
                 except Exception:
                     pass
@@ -984,11 +982,16 @@ def observer_keeper(force=False):
                     return
         exe = sys.executable
         w = os.path.join(os.path.dirname(exe), "pythonw.exe")
-        subprocess.Popen([w if os.path.exists(w) else exe, os.path.join(BASE, "observer.py")], cwd=BASE,
+        subprocess.Popen([w if os.path.exists(w) else exe, os.path.join(BASE, name + ".py")], cwd=BASE,
                          creationflags=0x00000008 | 0x08000000 | 0x00004000)
-        log("  observer: observer.py started (read-only eyes: resources, screen state, own upload)")
+        log(f"  {name}: {name}.py started ({what})")
     except Exception as e:
-        log(f"  ! observer keeper failed: {e!r}")
+        log(f"  ! {name} keeper failed: {e!r}")
+
+
+def observer_keeper(force=False):
+    helper_keeper("observer", "read-only eyes: resources, screen state, own upload", force)
+    helper_keeper("doctor", "watches for a bot that is alive but not playing; reports and cures", force)
 
 
 # ---------------- v145: keep the screen alive after Remote Desktop disconnects (tscon to console) ----------------

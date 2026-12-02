@@ -51,7 +51,7 @@ TOKEN_FILE = r"C:\RisBot\github_token.txt"
 ALLOWED_KEYS = {"use_presets", 
     "running", "telegram", "loop_minutes", "tasks", "run_now", "shot_request", "sent_at",
     "schedule", "probe_request", "daily_pause", "action_request", "freeze_until",
-    "presets", "char_rotation", "keep_screen", "stream", "observer",
+    "presets", "char_rotation", "keep_screen", "stream", "observer", "doctor",
     # v227: dashboard sections that were read by the bot but dropped here before
     "march_control", "commander_presets", "smart_schedule", "events_hunter", "merchant_tavern",
     "relogin_cooldown_min", "conduct_min", "schedule_profiles",
@@ -140,7 +140,8 @@ def _write_live(data=None, info=None):
         if data is not None:
             cur.update(running=bool(data.get("running", True)), freeze_until=data.get("freeze_until"),
                        stream=data.get("stream") if isinstance(data.get("stream"), dict) else {},
-                       observer=data.get("observer") if isinstance(data.get("observer"), dict) else {})
+                       observer=data.get("observer") if isinstance(data.get("observer"), dict) else {},
+                       doctor=data.get("doctor") if isinstance(data.get("doctor"), dict) else {})
         if info:
             cur.update({k: info.get(k) for k in ("state", "task") if k in info})
         import time as _t
@@ -535,6 +536,12 @@ class Control:
             oi = observer_info()
             if oi:
                 info.setdefault("observer", oi)
+            dj = load_json(os.path.join(BASE_DIR, "doctor_state.json"), None) if os.path.isfile(os.path.join(BASE_DIR, "doctor_state.json")) else None
+            if isinstance(dj, dict):                       # v488: what the doctor sees and did
+                import time as _t
+                info.setdefault("doctor", {"v": dj.get("v"), "age_s": int(_t.time() - float(dj.get("ts") or 0)),
+                                           "now": dj.get("now") or [], "flags": dj.get("flags") or {},
+                                           "reports": (dj.get("reports") or [])[-5:]})
         except Exception:
             pass
         st = load_json(STREAM_FILE, None) if os.path.isfile(STREAM_FILE) else None
