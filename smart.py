@@ -4276,6 +4276,14 @@ def _barb_locked(g):
         if re.fullmatch(r"\s*search\s*", t, re.I) and (y1 + y2) / 2 / h > 0.3 and (x1 + x2) / 2 / w > 0.25:
             sp = ((x1 + x2) / 2 / w, (y1 + y2) / 2 / h)
     if tx is None:
+        # v529: the sentence is not always read (red level number inside it). The blue SEARCH button of the popup is:
+        # the search panel is closed by now, so a SEARCH button right of the panel's place belongs to the popup.
+        try:
+            hit = find_icon(g, "btn_search", min_scale=0.35, max_scale=1.8, steps=24, threshold=0.78, img=img)
+        except Exception:
+            hit = None
+        if hit and hit[0] > 0.45 and not g.find_image("btn_attack_red", 0.75, img=img):
+            return 0, (hit[0], hit[1])
         return None
     if sp is None or not (0 < sp[1] - ty < 0.12):
         sp = (tx, ty + 0.05)                                 # the button sits right under the sentence
@@ -4368,6 +4376,10 @@ def _barb_search(g, sleep, lo, hi):
     try:                                                     # v315: "Max Lvl 21 Barbarians can be attacked."
         img = g.screenshot(); h, w = img.shape[:2]
         txt = " ".join(_ocr_lines(img[int(0.70 * h):int(0.86 * h), int(0.05 * w):int(0.55 * w)], "barb_max.png", scale=2))
+        if P and not re.search(r"max\s*l\s*v", txt, re.I):    # v529: the small line right above SEARCH, read 4x larger
+            sx, sy = P["search"]
+            c2 = img[max(0, int((sy - 0.064) * h)):int((sy - 0.026) * h), max(0, int((sx - 0.11) * w)):int((sx + 0.11) * w)]
+            txt = " ".join(_ocr_lines(c2, "barb_max2.png", scale=4)) or txt
         m = re.search(r"max\s*l\s*v\s*\w?\.?\s*([0-9SsZzOoIl]{1,2})\b", txt, re.I)   # v527: 'Lvi', 'Z' for 2 ...
         if not m:
             log(f"    barbarians: the 'Max Lvl' line was not read ({txt[:60]!r})")
