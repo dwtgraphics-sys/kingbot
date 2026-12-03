@@ -253,6 +253,8 @@ def help_watch():
     t = next((x for x in d.get("tasks", []) if x.get("routine") == "alliance_help"), None)
     if t is not None and not t.get("enabled"):
         return
+    if smart.ch_blocked("alliance_help"):                    # v521
+        return
     try:
         if find_window():
             g = Game()
@@ -2457,7 +2459,11 @@ def one_round(settings):
         if dot and ((name in DAILY_ONCE and state.get(daily_key(name)) == today) or (every and time.time() < state.get(name, 0))):
             log(f"  {name}: red dot on the {BADGE_OF[name]} button - a reward is waiting, running it now")
             BADGE_RUN[name] = time.time()
-        need_b = smart.ROUTINE_NEEDS.get(name)              # v337: building not built at this City Hall level
+        need_ch = smart.ch_blocked(name)                    # v521: opens at a City Hall level (gems 16, help 4)
+        if need_ch:
+            log(f"  - {name}: skipped - opens at City Hall level {need_ch} (this city is level {smart.city_hall_level()})")
+            continue
+        need_b = None if name in smart.ROUTINE_MIN_CH else smart.ROUTINE_NEEDS.get(name)   # v337: building not built at this City Hall level
         if need_b and not smart.has_building(need_b):
             log(f"  - {name}: skipped - no {need_b} at City Hall level {smart.city_hall_level()}")
             continue
@@ -2607,6 +2613,8 @@ def one_round(settings):
                 if n_retry >= 3 and n_retry in (3, 5):
                     log(f"  ! {name}: did not work {n_retry} times in a row - waiting longer between tries")
                 wait_min = min(360, 30 * 2 ** (n_retry - 1)) if ok == "retry" else random.uniform(*every)
+                if name == "daily_objectives" and ok is True and smart.OBJ_MORE[0]:
+                    wait_min = 10                            # v521: more finished quests are waiting
                 state[name] = time.time() + wait_min * 60
                 save_json(TASK_STATE_FILE, state)
                 log(f"  {name}: next time in {wait_min:.0f} minutes")
@@ -2833,7 +2841,8 @@ def main():
     log("Kingbot started. Hold F12 or move the mouse to a screen corner to stop.")
     try:
         import control as _cm
-        _cm.account_brain_migrate(log)                        # v517: a previous account's brain files are put away once
+        _cm.account_brain_migrate(log)
+        smart.purge_old_rotation_notes()                        # v517: a previous account's brain files are put away once
     except Exception as e:
         log(f"  ! account brain: {e!r}")
     try:                                                       # v390: not a background job any more
@@ -2861,7 +2870,11 @@ def main():
             if not settings.get("running", True) and not RUN_NOW[0]:
                 log("Paused (from dashboard). Waiting for new settings.")
                 while True:
-                    idle(3600, state="paused")
+                    idle(600, state="paused")
+                    # v521: a paused server never looked for updates (the test server sat on v511 for a day and
+                    # held the others back). It checks every 10 minutes now.
+                    if check_and_update(log) or local_version() != start_ver:
+                        sys.exit(RESTART_CODE)
             fz = settings.get("freeze_until")
             if fz:
                 try:

@@ -2147,6 +2147,18 @@ ROUTINE_NEEDS = {"research": "academy", "materials": "blacksmith", "scout": "sco
                  "alliance_help": "alliance_center", "alliance_tech": "alliance_center", "alliance_gifts": "alliance_center",
                  "rally_fort": "alliance_center", "join_rally": "alliance_center", "merchant": "merchant",
                  "sunset_canyon": "sunset_canyon", "tavern": "tavern", "heal": "hospital"}
+# v521 (owner): activities the game opens at a City Hall level, whatever is built - gem gathering from 16,
+# alliance help from 4. Locked in the dashboard with the reason and never started by the bot below that level.
+ROUTINE_MIN_CH = {"gather_gems": 16, "alliance_help": 4}
+
+
+def ch_blocked(name):
+    """The City Hall level <name> needs when the known level is below it, else None."""
+    need = ROUTINE_MIN_CH.get(name)
+    lv = city_hall_level()
+    return need if (need and lv and lv < need) else None
+
+
 UNIT_NEEDS = {"infantry": "barracks", "archer": "archery_range", "cavalry": "stable", "siege": "siege_workshop"}
 
 
@@ -2175,6 +2187,11 @@ def ch_locks():
     out = {"level": lv, "routines": {}, "units": []}
     if lv:
         out["routines"] = {r: b for r, b in ROUTINE_NEEDS.items() if not has_building(b)}
+        for r, need in ROUTINE_MIN_CH.items():
+            if lv < need:
+                out["routines"][r] = f"ch:{need}"
+            elif r == "alliance_help":
+                out["routines"].pop(r, None)                  # the owner's rule: open from level 4
         out["units"] = [u for u, b in UNIT_NEEDS.items() if not has_building(b)]
     _c.CITY["ch_locks"] = out
     return out
@@ -2257,6 +2274,25 @@ def ch_from_survey(max_age=24 * 3600):
 
 
 SMART["read_city_hall"] = read_city_hall
+
+
+def purge_old_rotation_notes():
+    """v521, once: the notification 'character rotation: now on <old character>' written right after the new account
+    signed in (v511 still used the old list) stayed in the dashboard."""
+    mark = os.path.join(BASE, "account_notes_v521.json")
+    if os.path.exists(mark):
+        return
+    try:
+        if os.path.isdir(os.path.join(BASE, "old_account")):
+            d = _stats_load()
+            keep = [x for x in (d.get("notes") or []) if "تبديل الشخصيات" not in str(x.get("text"))]
+            if len(keep) != len(d.get("notes") or []):
+                d["notes"] = keep
+                _stats_save(d)
+                log("  privacy: rotation notices that named the previous account's character were removed")
+    except Exception as e:
+        log(f"  ! privacy: notes not cleaned: {e!r}")
+    save_json(mark, {"at": time.time()})
 
 # ---------- v514 BUILD-01 (owner): build the NEW buildings a City Hall level opens ----------
 # The Build menu (key B, the hammer button) lists every building as a card: a coloured card with "Built x/y" can be
@@ -3826,6 +3862,9 @@ def vip_chests(g, sleep):
     return True
 
 
+OBJ_MORE = [False]
+
+
 def daily_objectives(g, sleep):
     """Daily Objectives: CLAIM every finished objective, then open the activity chests (20..100).
     v492: the quests button (scroll with a quill) is found by its picture - one fixed spot was pressed before and on
@@ -3908,10 +3947,15 @@ def daily_objectives(g, sleep):
             hh, ww = after.shape[:2]
             a1 = before[int(0.2 * hh):int(0.9 * hh), int(0.2 * ww):int(0.8 * ww)]
             a2 = after[int(0.2 * hh):int(0.9 * hh), int(0.2 * ww):int(0.8 * ww)]
-            if float(cv2.absdiff(a1, a2).mean()) < 0.6:          # nothing moved: not a button we can use
+            # v521: a young account has dozens of quests with the SAME title in a row ("A Friend of the Tribe"
+            # 75/75, 100/100, 110/110 ...). After a claim only a few digits change, the average over the window
+            # stayed under the old limit, the claim was taken for "nothing moved" and the task stopped after 2-6
+            # rewards (3 Dec, 109 waiting). Now: the share of pixels that really changed.
+            if float((cv2.absdiff(a1, a2).max(axis=2) > 40).mean()) < 0.0006:   # nothing moved: not a button we can use
                 stuck += 1
-                if stuck >= 2:
+                if stuck >= 3:
                     break
+                sleep(1.2)
                 continue
             stuck = 0
             done += 1
@@ -3924,6 +3968,10 @@ def daily_objectives(g, sleep):
         return [(x + 0.022, y + 0.05) for x, y in _red_badges(g.screenshot(), 0.14, 0.26, 0.18, 0.70)]
 
     n = _claim_page(60)                                          # the page the window opens on (quests)
+    try:
+        OBJ_MORE[0] = bool(n >= 60 or (n and _greens()))         # v521: more rewards wait - come back in minutes
+    except Exception:
+        OBJ_MORE[0] = False
     chests = 0
     # the second flag on the window's left edge is Daily Objectives. Its place is fixed (the window is centred); the
     # red numbers are not a safe guide - a 3-digit one ("418") is too wide to count as a dot and the flag was skipped.
