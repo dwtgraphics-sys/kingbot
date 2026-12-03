@@ -2254,6 +2254,7 @@ def _build_cards(img):
     boxes = _ocr_boxes(img[y0:, :], "build_menu.png", 2.0)
     words = [((b[0] + b[2]) / 2 / w, (y0 + (b[1] + b[3]) / 2) / h, str(b[4]).strip()) for b in boxes]
     if not any(re.search(r"built|building time", t, re.I) for _x, _y, t in words):
+        log(f"    build menu: no 'Built' / 'Building time' among {len(words)} word(s): {[t for _x, _y, t in words][:14]}")
         return []
     cards = {}
     for x, y, t in words:
@@ -2325,7 +2326,12 @@ def build_new(g, sleep, max_builds=3):
     rec = {"ch": ch, "at": time.strftime("%Y-%m-%d %H:%M"), "cards": {}, "built": []}
 
     def menu():
-        return bool(_build_cards(g.screenshot()))
+        img = g.screenshot()
+        try:                                                  # v519: what the key B really opened is always kept
+            cv2.imwrite(os.path.join(BASE, "claude_out", "build_menu_raw.png"), img)
+        except Exception:
+            pass
+        return bool(_build_cards(img))
 
     def open_menu():
         return hotkey_open(g, "b", menu, 2.5, "the Build menu")
