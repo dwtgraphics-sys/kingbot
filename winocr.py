@@ -45,6 +45,34 @@ def _install_bg():
     threading.Thread(target=go, daemon=True).start()
 
 
+_EN = {"at": 0.0}
+
+
+def _install_en():
+    """v509: Add-WindowsCapability Language.OCR en-US (admin; once per 6 h). Afterwards the engine is made again."""
+    if time.time() - _EN["at"] < 6 * 3600:
+        return
+    _EN["at"] = time.time()
+
+    def go():
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                                "$c = Get-WindowsCapability -Online -Name 'Language.OCR~~~en-US~0.0.1.0'; "
+                                "if ($c.State -ne 'Installed') { Add-WindowsCapability -Online -Name 'Language.OCR~~~en-US~0.0.1.0' | Out-Null }; "
+                                "(Get-WindowsCapability -Online -Name 'Language.OCR~~~en-US~0.0.1.0').State"],
+                               capture_output=True, timeout=1800, creationflags=0x08000000)
+            st = (r.stdout or b"").decode("utf-8", "replace").strip()
+            if "Installed" in st:
+                _S["engine"], _S["ok"] = None, None          # next read builds the English engine
+                _log("  OCR: English text reading installed - switching to it")
+            else:
+                _log(f"  ! OCR: English text reading not installed (state {st[-40:]!r}, "
+                     f"{(r.stderr or b'').decode('utf-8', 'replace')[-160:]})")
+        except Exception as e:
+            _log(f"  ! OCR: English install failed: {e!r}")
+    threading.Thread(target=go, daemon=True).start()
+
+
 def _engine():
     if _S["ok"] is False:
         return None
@@ -72,8 +100,12 @@ def _engine():
         except Exception:
             eng = None
     if eng is None:
+        _install_en()                                # v509: no English recognizer - add it (game text is English)
         try:
             eng = OcrEngine.try_create_from_user_profile_languages()
+            if eng is not None:
+                _log(f"  ! OCR: no English text reading on this server - using '{eng.recognizer_language.language_tag}'"
+                     " for now (it misreads the game); installing English OCR")
         except Exception:
             eng = None
     if eng is None:
