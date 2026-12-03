@@ -145,7 +145,8 @@ def _write_live(data=None, info=None):
         if info:
             cur.update({k: info.get(k) for k in ("state", "task") if k in info})
         cur["private_hold"] = bool(os.path.isfile(HOLD_FILE))   # v508: the observer and the stream keep quiet too
-        if info.get("control_seen"):
+        if info and info.get("control_seen"):                  # v523: info is None on the settings path - the error
+                                                                # was swallowed and the watch request never reached the stream
             cur["control_seen"] = info["control_seen"]          # v515: the observer file carries it within seconds
         import time as _t
         cur["ts"] = _t.time()
