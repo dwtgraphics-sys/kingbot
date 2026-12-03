@@ -2881,12 +2881,29 @@ def main():
             settings, source = current_settings()
             if not settings.get("running", True) and not RUN_NOW[0]:
                 log("Paused (from dashboard). Waiting for new settings.")
+                n_p = 0
                 while True:
-                    idle(600, state="paused")
+                    # v536 (owner, 4 Dec): a paused bot did not look at the game at all, so a game that was signed
+                    # out by hand never showed the "log in to the game" card in the dashboard. Paused or not, the
+                    # login window is noticed (every 2 minutes) and the dashboard login works. Nothing is pressed.
+                    lw = False
+                    try:
+                        lw = bool(game_login.find_login_window(0))
+                    except (Stop, NewSettings, SystemExit, pyautogui.FailSafeException):
+                        raise
+                    except Exception as e:
+                        log(f"! login check while paused failed: {e!r}")
+                    if lw:
+                        log("  paused, but the game shows its Log In window - waiting for the login from the dashboard")
+                        login_wait()
+                        break
+                    idle(120, state="paused")
+                    n_p += 1
                     # v521: a paused server never looked for updates (the test server sat on v511 for a day and
                     # held the others back). It checks every 10 minutes now.
-                    if check_and_update(log) or local_version() != start_ver:
+                    if n_p % 5 == 0 and (check_and_update(log) or local_version() != start_ver):
                         sys.exit(RESTART_CODE)
+                continue
             fz = settings.get("freeze_until")
             if fz:
                 try:
