@@ -2149,7 +2149,7 @@ ROUTINE_NEEDS = {"research": "academy", "materials": "blacksmith", "scout": "sco
                  "sunset_canyon": "sunset_canyon", "tavern": "tavern", "heal": "hospital"}
 # v521 (owner): activities the game opens at a City Hall level, whatever is built - gem gathering from 16,
 # alliance help from 4. Locked in the dashboard with the reason and never started by the bot below that level.
-ROUTINE_MIN_CH = {"gather_gems": 16, "alliance_help": 4}
+ROUTINE_MIN_CH = {"gather_gems": 16, "alliance_help": 4, "tavern_legendary": 8}   # v522: legendary chest from 8
 
 
 def ch_blocked(name):
@@ -2274,6 +2274,53 @@ def ch_from_survey(max_age=24 * 3600):
 
 
 SMART["read_city_hall"] = read_city_hall
+
+
+def own_chars():
+    """The names this account's characters are filed under (card name and dashboard name), or None when the
+    character list has not been read yet. v522: 'today's rewards' and 'my gains' showed a column for the previous
+    customer's character and one called 'default' (3 Dec)."""
+    import control
+    names = [str(c.get("name")) for c in (control.CITY.get("characters") or []) if isinstance(c, dict) and c.get("name")]
+    if not names:
+        return None
+    al = {}
+    try:
+        al = _char_alias() or {}
+    except Exception:
+        pass
+    return set(names) | {str(al[n]) for n in names if al.get(n)}
+
+
+def scrub_foreign_chars():
+    """v522, once per server that changed account before v522: per-character records filed under a name that is not
+    one of this account's characters (the old character's name, 'default') are removed from the bot's files."""
+    import json
+    mark = os.path.join(BASE, "account_scrub_v522.json")
+    if os.path.exists(mark):
+        return
+    if not os.path.isdir(os.path.join(BASE, "old_account")):
+        save_json(mark, {"at": time.time(), "n": 0}); return
+    own = own_chars()
+    if own is None:
+        return                                               # characters not read yet - try at the next start
+    n = 0
+    try:
+        p = os.path.join(BASE, "daycheck.json")
+        if os.path.isfile(p):
+            d = load_json(p, {})
+            for k in [k for k in (d.get("chars") or {}) if k not in own]:
+                d["chars"].pop(k); n += 1
+            save_json(p, d)
+        d = _stats_load()
+        for k in [k for k in (d.get("by_char") or {}) if k not in own]:
+            d["by_char"].pop(k); n += 1
+        _stats_save(d)
+    except Exception as e:
+        log(f"  ! privacy: scrub: {e!r}")
+    if n:
+        log(f"  privacy: {n} per-character record(s) filed under a name that is not this account's were removed")
+    save_json(mark, {"at": time.time(), "n": n})
 
 
 def purge_old_rotation_notes():
@@ -3194,7 +3241,8 @@ def _stats_save(d):
                 bc.pop(who, None)
         for who in sorted(bc, key=lambda w: max(bc[w]) if bc[w] else "")[:-12]:
             bc.pop(who, None)
-        control.CITY["history_by_char"] = {w: [dict(day=k, **bc[w][k]) for k in sorted(bc[w])] for w in bc}
+        own = own_chars()                                    # v522: only this account's characters go to the dashboard
+        control.CITY["history_by_char"] = {w: [dict(day=k, **bc[w][k]) for k in sorted(bc[w])] for w in bc if own is None or w in own}
     except Exception:
         pass
     control.CITY["notes"] = d["notes"][-40:]
@@ -4526,6 +4574,8 @@ def _set_troop_count(g, sleep, ry, troops):
 def _build_army(g, sleep, loadout=1, commander1="", commander2="", troop_type="", troops=0):
     """New Troop window is open. Red loadout <n> first; if a primary commander is set, swap in the chosen
     commanders and troop type. Anything that fails keeps what the loadout already put in."""
+    if (troop_type or "").strip().lower() == "commander":    # v522 (owner): "the commander chooses" - troops and
+        troop_type = ""                                      # their number stay as the game filled them
     g.click_rel(0.753, 0.428 + (int(loadout or 1) - 1) * 0.0394); sleep(2)   # red loadout <n>
     if not (commander1 or "").strip():
         if troop_type and g.find_image("btn_march", 0.78):

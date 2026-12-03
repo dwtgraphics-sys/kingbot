@@ -83,8 +83,15 @@ def snapshot(enabled=None):
     d = _roll(_load(), today)
     want = [k for k in ITEMS if enabled is None or k in enabled]
     out = {"day": today, "items": want, "chars": {}}
+    own = None
+    try:                                                     # v522: only this account's characters
+        import smart
+        own = smart.own_chars()
+    except Exception:
+        pass
     for ch, rec in (d.get("chars") or {}).items():
-        out["chars"][ch] = {k: rec.get("items", {}).get(k) for k in want}
+        if own is None or ch in own:
+            out["chars"][ch] = {k: rec.get("items", {}).get(k) for k in want}
     return out
 
 

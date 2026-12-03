@@ -356,6 +356,8 @@ def private_release(prof, log=None):
         return None                                           # a new account is only accepted with both read
     import time as _t, shutil
     dest = os.path.join(BASE_DIR, "old_account", _t.strftime("%Y%m%d-%H%M%S"))
+    while os.path.exists(dest):
+        dest += "x"
     moved = 0
     try:
         os.makedirs(dest, exist_ok=True)
@@ -371,19 +373,76 @@ def private_release(prof, log=None):
         moved += account_brain_archive(dest, log)             # v517
     except Exception:
         pass
+    try:                                                      # v522: who this archive belongs to
+        with open(os.path.join(dest, "account.json"), "w", encoding="utf-8") as f:
+            json.dump({"gids": sorted(known_g), "names": sorted(known_n), "at": _t.time()}, f, ensure_ascii=False)
+    except Exception:
+        pass
     for k in list(CITY.keys()):
         if k not in HOLD_KEEP and k != "profile":
             CITY.pop(k, None)
     RESOURCES.clear()
+    back = 0
+    try:
+        back = account_restore(gid, name, dest, log)          # v522: the account that comes back gets its own data again
+    except Exception as e:
+        if log:
+            log(f"  ! privacy: restore failed: {e!r}")
     try:                                                      # v512: the old account's rotation list is not used on the new one
         with open(os.path.join(BASE_DIR, "rotation_off.json"), "w", encoding="utf-8") as f:
             json.dump({"at": _t.time()}, f)
     except Exception:
         pass
     _hold_end()
+    if back and log:
+        log(f"  privacy: this account was here before - its own saved data is back ({back} files)")
     if log:
         log(f"  privacy: a different account signed in - the previous account's data was moved to old_account ({moved} files) and the dashboard starts clean")
     return "new"
+
+
+def account_restore(gid, name, skip_dest, log=None):
+    """v522 (owner): signing in again with the SAME game account brings its characters and history back. Every
+    archive in old_account carries account.json (the governor IDs and names it belongs to); the newest one that
+    matches the profile just read is moved back. An archive without account.json (made before v522) is not
+    guessed at. Returns the number of files restored."""
+    import shutil, difflib
+    root = os.path.join(BASE_DIR, "old_account")
+    if not os.path.isdir(root):
+        return 0
+    for dn in sorted(os.listdir(root), reverse=True):
+        src = os.path.join(root, dn)
+        if os.path.abspath(src) == os.path.abspath(skip_dest) or dn.endswith("-back"):
+            continue
+        meta = load_json(os.path.join(src, "account.json"), None) if os.path.isfile(os.path.join(src, "account.json")) else None
+        if not isinstance(meta, dict):
+            continue
+        names = [str(x) for x in meta.get("names") or []]
+        same = (gid and gid in [str(x) for x in meta.get("gids") or []]) or \
+               (name and any(n == name or difflib.SequenceMatcher(None, name, n).ratio() >= 0.85 for n in names))
+        if not same:
+            continue
+        n = 0
+        for fn in ACCOUNT_FILES:
+            p = os.path.join(src, fn)
+            if os.path.isfile(p):
+                shutil.move(p, os.path.join(BASE_DIR, fn)); n += 1
+        bsrc = os.path.join(src, "brain")
+        if os.path.isdir(bsrc):
+            os.makedirs(_brain_dir(), exist_ok=True)
+            for fn in os.listdir(bsrc):
+                shutil.move(os.path.join(bsrc, fn), os.path.join(_brain_dir(), fn)); n += 1
+        try:
+            os.rename(src, src + "-back")
+        except Exception:
+            pass
+        try:
+            import smart
+            smart._persist_load()
+        except Exception:
+            pass
+        return n
+    return 0
 
 
 def _held():

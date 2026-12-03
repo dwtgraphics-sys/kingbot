@@ -2842,7 +2842,8 @@ def main():
     try:
         import control as _cm
         _cm.account_brain_migrate(log)
-        smart.purge_old_rotation_notes()                        # v517: a previous account's brain files are put away once
+        smart.purge_old_rotation_notes()
+        smart.scrub_foreign_chars()                        # v517: a previous account's brain files are put away once
     except Exception as e:
         log(f"  ! account brain: {e!r}")
     try:                                                       # v390: not a background job any more
