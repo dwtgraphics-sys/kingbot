@@ -7689,9 +7689,11 @@ def _char_cards(img):
     x0, y0, x1, y1 = int(0.26 * w), int(0.40 * h), int(0.85 * w), int(0.78 * h)
     boxes = _ocr_boxes(img[y0:y1, x0:x1], "chars.png")
     boxes = [(b[0] + x0, b[1] + y0, b[2] + x0, b[3] + y0, b[4].strip()) for b in boxes if b[4].strip()]
-    KING = re.compile(r"^#?\s*(\d{3,5})\s*(?:k[il1]ngd[o0]m\s*[o0][ft]\s*)?([A-Za-z][\w' .-]{2,})$", re.I)
-    POWER = re.compile(r"^#?\s*(\d{1,3}(?:\s*[,.]\s*\d{3})+|\d{4,})$")
-    is_king = lambda t: bool(KING.match(t)) and bool(re.search(r"k[il1]ngd|#", t, re.I))
+    # v535: '#' is sometimes read as a bullet ('•4160 Kingdom of ...') - the second character of the new account
+    # was never listed. Any one or two signs may stand before the number; 'Power:' may stand before the power.
+    KING = re.compile(r"^[^\w\s]{0,2}\s*(\d{3,5})\s*(?:k[il1]ngd[o0]m\s*[o0][ft]\s*)?([A-Za-z][\w' .-]{2,})$", re.I)
+    POWER = re.compile(r"^(?:p\w{3,5}r[.:]?)?#?\s*(\d{1,3}(?:\s*[,.]\s*\d{3})+|\d{4,})$", re.I)
+    is_king = lambda t: bool(KING.match(t)) and bool(re.search(r"k[il1]ngd|#|^[^\w\s]", t, re.I))
     is_power = lambda t: bool(POWER.match(t.replace(" ", "")))
     cards = []
     for b in boxes:
@@ -7703,6 +7705,7 @@ def _char_cards(img):
         below = [o for o in col if 0 < o[1] - b[1] < 0.05 * h and is_power(o[4])]
         name = max(above, key=lambda o: o[1])[4] if above else ""
         name = re.sub(r"\s+", "", name) if re.match(r"^\[", name) else name.strip()
+        name = re.sub(r"^[*•·+»>~^`'\"|.,:;_-]+\s*", "", name)   # v535: the little sign before a name is not part of it
         if not name or len(re.sub(r"\W", "", name)) < 2:
             continue                                              # no name line above: not a character card
         power = re.sub(r"[^\d]", "", min(below, key=lambda o: o[1])[4]) if below else ""
