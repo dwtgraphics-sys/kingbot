@@ -4780,6 +4780,16 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
     if not goto_map(g, sleep, "attack_barbarians"):
         return True
     lo, hi = sorted((int(min_level), int(max_level)))
+    # v524 (owner): marches = 0 -> automatic: the first army and then one more for every march slot that is free at
+    # that moment (5 at most). Extra marches set in the dashboard are used first, the rest go with red loadout
+    # 2, 3 ... and the troops the game fills in. Nothing is recalled in this mode.
+    auto_marches = marches is not None and str(marches).strip() in ("0", "0.0")
+    if auto_marches:
+        extra_marches = [m for m in (extra_marches or []) if isinstance(m, dict)][:4]
+        while len(extra_marches) < 4:
+            extra_marches.append({"loadout": len(extra_marches) + 2, "commander1": "", "commander2": "", "troop_type": "commander"})
+        marches = 5
+        log("    attack_barbarians: marches - automatic (every free march slot, 5 at most)")
     allowed = max(1, int(marches or 1)) + len(extra_marches or [])
     try:                                                     # v379 (owner): play with exactly the marches the
         _recall_extra_armies(g, sleep, allowed)               # dashboard asks for - extra camped armies go home
@@ -4874,7 +4884,7 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
             for i, m in enumerate(extra):
                 sleep(2)
                 ok = _send_extra_march(g, sleep, lvl, m, use_ap_items)
-                log(f"  attack_barbarians: extra march {i + 2} -> level {lvl} " + ("sent" if ok else "NOT sent"))
+                log(f"  attack_barbarians: extra march {i + 2} -> level {lvl} " + ("sent" if ok else ("no free slot - that is all" if auto_marches else "NOT sent")))
                 if not ok:
                     break
         kills += 1
