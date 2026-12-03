@@ -2121,9 +2121,11 @@ def city_growth_care(settings):
     if due("survey_try:" + ck, 6 * 3600):
         ctl.write_status(state="working", task="city survey: reading the buildings and their levels")
         smart.survey_city(g, sleep)
+    if not smart.city_hall_level():
+        smart.ch_from_survey()                                # v517: the survey read the level from the ribbon
     ch = smart.city_hall_level()
     bn = settings.get("build_new")
-    if ch >= 3 and not (isinstance(bn, dict) and bn.get("enabled") is False) and bn is not False:
+    if ch >= 2 and not (isinstance(bn, dict) and bn.get("enabled") is False) and bn is not False:
         last = st.get("build_new:" + ck) or {}
         if last.get("ch") != ch or now - float(last.get("at") or 0) > 24 * 3600:
             st["build_new:" + ck] = {"ch": ch, "at": now}
@@ -2829,6 +2831,10 @@ def main():
     start_ver = local_version()
     START_VER[0] = start_ver
     log("Kingbot started. Hold F12 or move the mouse to a screen corner to stop.")
+    try:
+        ctl.account_brain_migrate(log)                        # v517: a previous account's brain files are put away once
+    except Exception as e:
+        log(f"  ! account brain: {e!r}")
     try:                                                       # v390: not a background job any more
         import server_config as _sc
         _pw = str(_sc.get("PRIORITY", "above_normal") or "above_normal").lower()

@@ -363,7 +363,7 @@ def ch_facts():
     import control
     ch = city_hall_level()
     f = {"ch": ch, "marches": march_slots(ch) if ch else None, "stone_from": 4, "gold_from": 10,
-         "stone": (ch >= 4) if ch else None, "gold": (ch >= 10) if ch else None, "build_from": 3}
+         "stone": (ch >= 4) if ch else None, "gold": (ch >= 10) if ch else None, "build_from": 2}
     control.CITY["ch_facts"] = f
     return f
 
@@ -2166,7 +2166,8 @@ def read_city_hall(g, sleep):
     _city_reset(g, sleep)
     spot = find_building(g, sleep, "city_hall")
     if not spot:
-        log("  ! read_city_hall: the City Hall was not found")
+        if not ch_from_survey():                             # v517: a young city - the survey's ribbon has the level
+            log("  ! read_city_hall: the City Hall was not found")
         return True
     x, y = spot
     lv = None
@@ -2184,23 +2185,55 @@ def read_city_hall(g, sleep):
         g.click_rel(x, y); sleep(1.6)
     recover_screen(g)
     if lv:
-        old = _c.CITY.get("city_hall_level")
-        _c.CITY["city_hall_level"] = lv
-        _c.CITY["city_hall_read"] = time.strftime("%Y-%m-%d %H:%M")
-        log(f"  read_city_hall: City Hall level {lv}" + (f" (was {old})" if old and old != lv else ""))
-        ch_locks()
-        try:
-            qo_publish()                                      # v513: the dashboard learns whether the Queue monitor is open at this level
-            f = ch_facts()                                    # v514: march total, stone / gold by this level
-            s_ = _c.CITY.get("deployed_marches_summary")
-            if isinstance(s_, dict):
-                s_["total"] = march_total(_c.CITY.get("marches_max"))
-            log(f"  brain: City Hall {lv} -> {f['marches']} march slot(s); stone {'open' if f['stone'] else 'from level 4'}, gold {'open' if f['gold'] else 'from level 10'}")
-        except Exception:
-            pass
-    else:
+        _ch_set(lv)
+    elif not ch_from_survey():
         log("  ! read_city_hall: could not read the level")
     return True
+
+
+def _ch_set(lv, src=""):
+    """The City Hall level is known: publish it and everything that follows from it."""
+    import control as _c
+    old = _c.CITY.get("city_hall_level")
+    _c.CITY["city_hall_level"] = lv
+    _c.CITY["city_hall_read"] = time.strftime("%Y-%m-%d %H:%M")
+    log(f"  read_city_hall: City Hall level {lv}" + (f" ({src})" if src else "") + (f" (was {old})" if old and old != lv else ""))
+    ch_locks()
+    try:
+        qo_publish()                                      # v513: the dashboard learns whether the Queue monitor is open at this level
+        f = ch_facts()                                    # v514: march total, stone / gold by this level
+        s_ = _c.CITY.get("deployed_marches_summary")
+        if isinstance(s_, dict):
+            s_["total"] = march_total(_c.CITY.get("marches_max"))
+        log(f"  brain: City Hall {lv} -> {f['marches']} march slot(s); stone {'open' if f['stone'] else 'from level 4'}, gold {'open' if f['gold'] else 'from level 10'}")
+    except Exception:
+        pass
+
+
+def _survey_spots(kind):
+    """Places of <kind> in this character's last city survey, read this time (not carried over)."""
+    try:
+        lst = (_survey_load().get(_char_key()) or {}).get("list") or []
+        return [b for b in lst if b.get("kind") == kind and not b.get("seen")]
+    except Exception:
+        return []
+
+
+def ch_from_survey(max_age=24 * 3600):
+    """v517 (3 Dec, a new account at City Hall 2): the City Hall of a young city is a hut no saved picture or place
+    matches, so read_city_hall found nothing and every lock stayed 'unknown'. The city survey taps it anyway and
+    reads 'Level N' from its ribbon - that level is used. True when a level was set."""
+    try:
+        ent = _survey_load().get(_char_key()) or {}
+        if not ent.get("ts") or time.time() - float(ent["ts"]) > max_age:
+            return False
+        b = next((b for b in _survey_spots("city_hall") if b.get("level")), None)
+        if not b or not 1 <= int(b["level"]) <= 25:
+            return False
+        _ch_set(int(b["level"]), "from the city survey")
+        return True
+    except Exception:
+        return False
 
 
 SMART["read_city_hall"] = read_city_hall
@@ -2386,6 +2419,7 @@ def find_building(g, sleep, kind, extra=()):
     if BUILDINGS.get(kind):
         spots.append(tuple(BUILDINGS[kind]))
     spots += [tuple(p) for p in extra if p]
+    spots += [(b["x"], b["y"]) for b in _survey_spots(kind) if b.get("x") and b.get("y")]      # v517
     if kind == "city_hall":                                  # v375: city -> map -> city centres the camera on it
         spots += [(0.50, 0.50), (0.50, 0.43), (0.50, 0.57), (0.43, 0.50), (0.57, 0.50), (0.46, 0.40), (0.54, 0.40)]
     seen = set()

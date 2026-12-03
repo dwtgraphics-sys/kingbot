@@ -216,7 +216,59 @@ HOLD_MAX_S = 90 * 60                                                          # 
 ACCOUNT_FILES = ("profiles_by_char.json", "commanders_by_char.json", "stats_days.json", "persist_city.json", "daycheck.json",
                  "buildings.json", "city_buildings.json", "building_pos.json", "research.json", "research_survey.json",
                  "gems_day.json", "gem_sched_state.json", "conduct_trend.json", "conduct_stop.json", "rotation_state.json",
-                 "char_alias.json", "task_state.json", "ch_road_learned.json", "mat_scan_cd.json", "observer_in.json")
+                 "char_alias.json", "task_state.json", "ch_road_learned.json", "mat_scan_cd.json", "observer_in.json",
+                 "built_new.json")
+
+
+def _brain_dir():
+    import server_config
+    return os.path.join(BASE_DIR, "state", "brain", server_config.server_id() or "server")
+
+
+def account_brain_archive(dest, log=None):
+    """v517: the brain folder (buildings, research, character aliases) belongs to the account too. On 3 Dec it stayed
+    behind: the new account's only character was filed under the old account's character name (an alias made by
+    the last rotation switch) and its city list was mixed with the old city's buildings. Moved, never deleted."""
+    import shutil
+    d, n = _brain_dir(), 0
+    if not os.path.isdir(d):
+        return 0
+    os.makedirs(os.path.join(dest, "brain"), exist_ok=True)
+    for fn in os.listdir(d):
+        if fn.endswith(".json"):
+            try:
+                shutil.move(os.path.join(d, fn), os.path.join(dest, "brain", fn)); n += 1
+            except Exception as e:
+                if log:
+                    log(f"  ! privacy: brain file {fn} not moved: {e!r}")
+    return n
+
+
+def account_brain_migrate(log=None):
+    """Once per server: an account change made before v517 left the old brain files in place - put them away now."""
+    import time as _t, shutil
+    mark = os.path.join(BASE_DIR, "account_brain_v517.json")
+    old = os.path.join(BASE_DIR, "old_account")
+    if os.path.exists(mark):
+        return 0
+    n = 0
+    if os.path.isdir(old) and os.listdir(old) and not private_hold():
+        dest = os.path.join(old, sorted(os.listdir(old))[-1])
+        n = account_brain_archive(dest, log)
+        for fn in ("built_new.json", "building_pos.json", "task_state.json"):       # filed under the old character's name
+            p = os.path.join(BASE_DIR, fn)
+            if os.path.isfile(p):
+                try:
+                    shutil.move(p, os.path.join(dest, "after_" + fn)); n += 1
+                except Exception:
+                    pass
+        for k in ("buildings", "characters", "rotation", "city_hall_level"):
+            CITY.pop(k, None)
+        if log:
+            log(f"  privacy: {n} file(s) kept under the previous account's character were moved to {os.path.basename(dest)} - this account starts its own")
+    with open(mark, "w", encoding="utf-8") as f:
+        json.dump({"at": _t.time(), "moved": n}, f)
+    return n
 
 
 def _norm_name(n):
@@ -315,6 +367,10 @@ def private_release(prof, log=None):
     except Exception as e:
         if log:
             log(f"  ! privacy: archive failed: {e!r}")
+    try:
+        moved += account_brain_archive(dest, log)             # v517
+    except Exception:
+        pass
     for k in list(CITY.keys()):
         if k not in HOLD_KEEP and k != "profile":
             CITY.pop(k, None)
