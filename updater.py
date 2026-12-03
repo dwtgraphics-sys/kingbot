@@ -205,6 +205,11 @@ def canary_ok(gver, log=print):
     except Exception:
         cver = 0
     if cver < gver:
+        # v516: a test server that is paused / stopped does not take updates and proves nothing - it blocked every
+        # other server for 6 hours on 3 Dec (v512-v515). After the usual 20 minutes the version is installed.
+        if str(st.get("state") or "") in ("paused", "stopped", "frozen") and age >= CANARY_MIN:
+            log(f"Update v{gver}: the test server is {st.get('state')} (it runs v{cver}) - installing here")
+            return True
         if age >= 6 * 3600:
             log(f"Update v{gver}: the test server has not taken it in 6 hours - installing")
             return True
