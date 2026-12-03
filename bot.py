@@ -1354,7 +1354,7 @@ BADGE_OF = {"mails": "mail", "read_mail": "mail",
 BADGE_RUN = {}
 
 
-RUN_TASK_OK = ("read_city_hall", "rally_fort", "attack_barbarians", "gather", "tavern", "merchant", "alliance_help", "collect_city",
+RUN_TASK_OK = ("read_city_hall", "build_new", "rally_fort", "attack_barbarians", "gather", "tavern", "merchant", "alliance_help", "collect_city",
                "vip_chests", "train_troops", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center", "research", "daily_objectives", "events")
 NO_GAME_ACTIONS = ("conduct_resume", "purge_characters", "install_obs", "update_now")
 
@@ -2094,6 +2094,42 @@ def _do_switch(slot):
             smart.notify("info", f"تبديل الشخصيات: اللعبة الآن على {cur} وليس {slot['name']}")
         return False
     return True
+
+
+def city_growth_care(settings):
+    """v514 (owner): what a growing city needs before the tasks - its City Hall level (every 6 h and whenever it
+    is not known), the list of its buildings (the survey limits itself), and the new buildings a level opened
+    (once per level and once a day). Each step is rate-limited per character, so a failed read is not repeated
+    every round."""
+    if not find_window():
+        return
+    g = Game()
+    st = load_json(TASK_STATE_FILE, {})
+    now = time.time()
+    ck = str(smart._char_key() or "")
+
+    def due(key, every):
+        if now - float(st.get(key) or 0) < every:
+            return False
+        st[key] = now
+        save_json(TASK_STATE_FILE, st)
+        return True
+
+    if (not smart.city_hall_level() and due("ch_try:" + ck, 30 * 60)) or due("ch_read:" + ck, 6 * 3600):
+        ctl.write_status(state="working", task="reading the City Hall level")
+        smart.read_city_hall(g, sleep)
+    if due("survey_try:" + ck, 6 * 3600):
+        ctl.write_status(state="working", task="city survey: reading the buildings and their levels")
+        smart.survey_city(g, sleep)
+    ch = smart.city_hall_level()
+    bn = settings.get("build_new")
+    if ch >= 3 and not (isinstance(bn, dict) and bn.get("enabled") is False) and bn is not False:
+        last = st.get("build_new:" + ck) or {}
+        if last.get("ch") != ch or now - float(last.get("at") or 0) > 24 * 3600:
+            st["build_new:" + ck] = {"ch": ch, "at": now}
+            save_json(TASK_STATE_FILE, st)
+            ctl.write_status(state="working", task="building the new buildings of this City Hall level")
+            smart.build_new(g, sleep)
 
 
 def rotation_settings(settings):
@@ -2921,6 +2957,12 @@ def main():
                 pass
             log(f"Round started (settings from {source}).")
             _daycheck()
+            try:
+                city_growth_care(settings)                    # v514: City Hall level, buildings list, new buildings
+            except (Stop, NewSettings, SystemExit, pyautogui.FailSafeException):
+                raise
+            except Exception as e:
+                log(f"  ! city growth care failed: {e!r}")
             RUN_NOW[0] = False
             try:
                 if find_window():

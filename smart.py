@@ -340,6 +340,34 @@ def march_slots(ch_level=None, kvk_bonus=0):
     return max(1, min(7, base + max(0, min(2, int(kvk_bonus or 0)))))
 
 
+def march_total(mx=None):
+    """v514 (owner): the total shown beside "marches out". The game's own counter wins when it fits the City Hall
+    level; without a counter the City Hall table decides (CH 1-4: 1, 5-10: 2, 11-16: 3, 17-21: 4, 22+: 5); with no
+    City Hall level read yet the total is not known (None - the dashboard shows "?"), never a made-up 5."""
+    ch = city_hall_level()
+    table = march_slots(ch) if ch else None
+    try:
+        mx = int(mx) if mx else None
+    except Exception:
+        mx = None
+    if mx and table and not (table <= mx <= table + 2):       # a misread counter (5 on a level-3 city)
+        mx = None
+    return mx or table
+
+
+def ch_facts():
+    """v514 (owner): what the City Hall level opens - kept in one place and sent to the dashboard.
+    Sources: the city hall guides (march queues CH 5 / 11 / 17 / 22; Quarry from CH 4, Goldmine from CH 10) and
+    city_buildings.json. The resource bar of the game shows stone only once there is a Quarry and gold only once
+    there is a Goldmine, so a 3-value bar is food, wood, gems and a 4-value bar is food, wood, stone, gems."""
+    import control
+    ch = city_hall_level()
+    f = {"ch": ch, "marches": march_slots(ch) if ch else None, "stone_from": 4, "gold_from": 10,
+         "stone": (ch >= 4) if ch else None, "gold": (ch >= 10) if ch else None, "build_from": 3}
+    control.CITY["ch_facts"] = f
+    return f
+
+
 def _marches_out(g):
     """v136: (armies out, march slots) from the counter at the top right of the map; status icons as fallback."""
     img = g.screenshot()
@@ -2163,6 +2191,11 @@ def read_city_hall(g, sleep):
         ch_locks()
         try:
             qo_publish()                                      # v513: the dashboard learns whether the Queue monitor is open at this level
+            f = ch_facts()                                    # v514: march total, stone / gold by this level
+            s_ = _c.CITY.get("deployed_marches_summary")
+            if isinstance(s_, dict):
+                s_["total"] = march_total(_c.CITY.get("marches_max"))
+            log(f"  brain: City Hall {lv} -> {f['marches']} march slot(s); stone {'open' if f['stone'] else 'from level 4'}, gold {'open' if f['gold'] else 'from level 10'}")
         except Exception:
             pass
     else:
@@ -2171,6 +2204,149 @@ def read_city_hall(g, sleep):
 
 
 SMART["read_city_hall"] = read_city_hall
+
+# ---------- v514 BUILD-01 (owner): build the NEW buildings a City Hall level opens ----------
+# The Build menu (key B, the hammer button) lists every building as a card: a coloured card with "Built x/y" can be
+# built while x < y; a grey card says "Upgrade City Hall to Level N to unlock!". Pressing a coloured card moves to
+# the city with the building on a free place and two round buttons - green ✔ and red ✖. The bot presses ✔.
+# Before every press it reads the card (name, x/y) and writes it down, so a building that is already there is
+# crossed off and never pressed twice. Only the ECONOMIC and MILITARY tabs are opened (DECORATIVE can cost gems).
+BUILT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "built_new.json")
+
+
+def _build_cards(img):
+    """The cards of the open Build menu -> [{x, name, built, total, locked}] left to right ([] = menu not seen)."""
+    h, w = img.shape[:2]
+    y0 = int(0.62 * h)
+    boxes = _ocr_boxes(img[y0:, :], "build_menu.png", 2.0)
+    words = [((b[0] + b[2]) / 2 / w, (y0 + (b[1] + b[3]) / 2) / h, str(b[4]).strip()) for b in boxes]
+    if not any(re.search(r"built|building time", t, re.I) for _x, _y, t in words):
+        return []
+    cards = {}
+    for x, y, t in words:
+        m = re.match(r"^(\d{1,2})\s*/\s*(\d{1,2})$", t.replace(" ", ""))
+        if m and y > 0.90 and int(m.group(2)) >= 1 and int(m.group(1)) <= int(m.group(2)):
+            cards[round(x, 2)] = {"x": x - 0.045, "built": int(m.group(1)), "total": int(m.group(2)), "name": "", "locked": False}
+    for cx, c in cards.items():
+        near = [(abs(x - c["x"]), y, t) for x, y, t in words if abs(x - c["x"]) < 0.075]
+        names = sorted((y, t) for d, y, t in near if 0.78 <= y <= 0.84 and re.search(r"[A-Za-z]{3,}", t))
+        c["name"] = " ".join(t for _y, t in names)[:40]
+        c["locked"] = any(re.search(r"upgrade|unlock|city hall", t, re.I) for d, y, t in near)
+    return [cards[k] for k in sorted(cards)]
+
+
+def _build_confirm(g, sleep):
+    """After a card was pressed: the green ✔ beside the red ✖. True = ✔ pressed and the pair is gone."""
+    import cv2
+
+    def pair(img):
+        hh, ww = img.shape[:2]
+        c = img.astype("int16")
+        bl, gr, rd = c[:, :, 0], c[:, :, 1], c[:, :, 2]
+
+        def blobs(mask):
+            n_, _l, st, cen = cv2.connectedComponentsWithStats(mask.astype("uint8") * 255)
+            out = []
+            for i in range(1, n_):
+                bw, bh = st[i][2] / ww, st[i][3] / hh
+                if 0.02 <= bw <= 0.075 and 0.035 <= bh <= 0.13 and 0.6 <= (st[i][2] / max(1, st[i][3])) <= 1.6 \
+                        and st[i][4] > 0.45 * st[i][2] * st[i][3]:
+                    out.append((cen[i][0] / ww, cen[i][1] / hh))
+            return out
+        greens = blobs((gr > 140) & (gr > rd + 45) & (gr > bl + 45))
+        reds = blobs((rd > 165) & (rd > gr + 70) & (rd > bl + 70))
+        for gx, gy in greens:
+            for rx, ry in reds:
+                if abs(gy - ry) < 0.04 and 0.04 <= abs(gx - rx) <= 0.22 and 0.15 < gy < 0.92:
+                    return (gx, gy), (rx, ry)
+        return None, (reds[0] if len(reds) == 1 and 0.15 < reds[0][1] < 0.92 else None)
+
+    img = g.screenshot()
+    ok, no = pair(img)
+    try:
+        cv2.imwrite(os.path.join(BASE, "claude_out", "build_place.png"), img)
+    except Exception:
+        pass
+    if not ok:
+        if no:                                                # only the ✖ is there (no free place / not enough): cancel
+            g.click_rel(no[0], no[1]); sleep(1.2)
+        return False
+    g.click_rel(ok[0], ok[1]); sleep(2.2)
+    again, _n = pair(g.screenshot())
+    return again is None
+
+
+def build_new(g, sleep, max_builds=3):
+    """Build what the current City Hall level opened and is not built yet. Returns True / "retry"."""
+    import control, cv2
+    from common import hotkey_open
+    ch = city_hall_level()
+    if not ch or ch < 3:
+        log(f"  - build_new: City Hall level {ch or 'not read'} - new buildings are built from level 3")
+        return True
+    if not _city_reset(g, sleep):
+        log("  ! build_new: the city view did not open")
+        return "retry"
+    ck = str(_char_key() or "")
+    store = load_json(BUILT_FILE, {})
+    rec = {"ch": ch, "at": time.strftime("%Y-%m-%d %H:%M"), "cards": {}, "built": []}
+
+    def menu():
+        return bool(_build_cards(g.screenshot()))
+
+    def open_menu():
+        return hotkey_open(g, "b", menu, 2.5, "the Build menu")
+
+    if not open_menu():
+        log("  ! build_new: the Build menu did not open with the key B")
+        recover_screen(g)
+        return "retry"
+    done = 0
+    for tab, spot in (("economic", None), ("military", (0.032, 0.800))):
+        stop = False
+        for _round in range(max_builds + 1):
+            if spot:
+                g.click_rel(spot[0], spot[1]); sleep(1.3)
+            img = g.screenshot()
+            try:
+                cv2.imwrite(os.path.join(BASE, "claude_out", f"build_menu_{tab}.png"), img)
+            except Exception:
+                pass
+            cards = _build_cards(img)
+            for c in cards:
+                rec["cards"][(c["name"] or f"{tab} card at {c['x']:.2f}")] = {"built": c["built"], "total": c["total"], "locked": c["locked"], "tab": tab}
+            todo = [c for c in cards if c["built"] < c["total"] and not c["locked"]]
+            log(f"  build_new [{tab}]: " + (", ".join(f"{c['name'] or '?'} {c['built']}/{c['total']}" + (" locked" if c["locked"] else "") for c in cards) or "no card read"))
+            if not todo or done >= max_builds:
+                break
+            c = todo[0]
+            log(f"  build_new: placing {c['name'] or 'a building'} ({c['built']}/{c['total']} built)")
+            g.click_rel(c["x"], 0.74); sleep(2.6)
+            if not _build_confirm(g, sleep):
+                log("  ! build_new: the ✔ button did not appear (no free place, not enough resources, or the builder is busy) - stopped")
+                stop = True
+                break
+            done += 1
+            rec["built"].append(c["name"] or tab)
+            log(f"  build_new: ✔ pressed - {c['name'] or 'building'} is being built")
+            sleep(2.0)
+            recover_screen(g)
+            if not open_menu():
+                stop = True
+                break
+        if stop:
+            break
+    recover_screen(g)
+    store[ck] = rec
+    save_json(BUILT_FILE, store)
+    control.CITY["build_new"] = {"char": ck, "ch": ch, "at": rec["at"], "built": rec["built"],
+                                 "cards": [dict(v, name=k) for k, v in rec["cards"].items()]}
+    log(f"  build_new: {done} new building(s) started; {sum(1 for v in rec['cards'].values() if v['built'] >= v['total'])} already complete, "
+        f"{sum(1 for v in rec['cards'].values() if v['locked'])} wait for a higher City Hall")
+    return True
+
+
+SMART["build_new"] = build_new
 
 
 def has_building(kind):
@@ -2684,6 +2860,11 @@ def parse_resources(img, prev=None, tag="res_bar"):
     lines = [l.strip() for l in out.splitlines() if l.strip() and any(c.isdigit() for c in l)]
     vals = [_clean_amount(l if i != 4 else (l.split() or [l])[0], plain=(i == 4)) for i, l in enumerate(lines)]   # gems: first number only
     vals = [v for v in vals if v is not None]
+    _ch = city_hall_level()
+    if len(vals) == 3 and (not _ch or _ch < 4):               # v514: food, wood, gems (no Quarry, no Goldmine yet)
+        vals = [vals[0], vals[1], 0, 0, _clean_amount((lines[2].split() or [lines[2]])[0], plain=True) or vals[2]]
+    elif len(vals) == 4 and (not _ch or _ch < 10):            # food, wood, stone, gems (no Goldmine yet)
+        vals = [vals[0], vals[1], vals[2], 0, _clean_amount((lines[3].split() or [lines[3]])[0], plain=True) or vals[3]]
     if len(vals) != 5:
         return {}, lines, (err or "").strip()[:120]
     big = [v for v in vals[:4] if v >= 1000]
@@ -2728,6 +2909,17 @@ def _bar_rows(stack, tag):
                 vals[k], texts[k] = v, t
                 break
     if any(v is None for v in vals):
+        # v514 (owner): a young city has a shorter bar - no stone before the Quarry (City Hall 4), no gold before
+        # the Goldmine (City Hall 10). 3 values = food, wood, gems; 4 values = food, wood, stone, gems. Accepted only
+        # when the City Hall level allows it (or is not read yet) and the empty places are where a short bar has them.
+        miss = tuple(k for k in range(5) if vals[k] is None)
+        ch = city_hall_level()
+        if miss in ((0, 1), (2, 3)) and (not ch or ch < 4):
+            keep = [vals[k] for k in range(5) if k not in miss]
+            return [keep[0], keep[1], 0, 0, keep[2]], texts
+        if miss in ((0,), (3,)) and (not ch or ch < 10):
+            keep = [vals[k] for k in range(5) if k not in miss]
+            return [keep[0], keep[1], keep[2], 0, keep[3]], texts
         return None
     return vals, texts
 
@@ -2789,6 +2981,10 @@ def read_resources(g, sleep=None, force=True):
         except Exception as e:
             log(f"  ! stats: {e!r}")
         log("  resources: " + ", ".join(f"{k} {res[k]:,}" for k in RES_NAMES) + f"   (OCR: {res['ocr']})")
+        try:
+            ch_facts()
+        except Exception:
+            pass
         return res
     log(f"  ! read_resources: could not read the bar (OCR lines: {lines[:6]} {err})")
     return {}
@@ -8468,7 +8664,7 @@ def read_marches(g, sleep):
         if mx:
             control.CITY["marches_max"] = mx
         control.CITY["deployed_marches_summary"] = {"active": n_act if n_act is not None else len(lst),
-                                                     "total": mx or control.CITY.get("marches_max") or 5, "last_read": at,
+                                                     "total": march_total(mx or control.CITY.get("marches_max")), "last_read": at,
                                                      "last_read_utc": control.CITY["marches_read_utc"]}
         _persist_save()
         return True
@@ -8594,7 +8790,7 @@ def read_marches(g, sleep):
         recover_screen(g); sleep(1)
     control.CITY["marches"] = control.CITY["deployed_marches"] = out
     control.CITY["marches_at"] = _t.strftime("%Y-%m-%d %H:%M")
-    control.CITY["deployed_marches_summary"] = {"active": len(out), "total": mx or control.CITY.get("marches_max") or 5,
+    control.CITY["deployed_marches_summary"] = {"active": len(out), "total": march_total(mx or control.CITY.get("marches_max")),
                                                  "last_read": control.CITY["marches_at"], "source": "map"}
     if mx:
         control.CITY["marches_max"] = mx
