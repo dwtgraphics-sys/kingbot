@@ -2616,6 +2616,14 @@ def one_round(settings):
                 if n_retry >= 3 and n_retry in (3, 5):
                     log(f"  ! {name}: did not work {n_retry} times in a row - waiting longer between tries")
                 wait_min = min(360, 30 * 2 ** (n_retry - 1)) if ok == "retry" else random.uniform(*every)
+                if name == "tavern" and ok is True:              # v531: nothing free -> no visit every 10 minutes
+                    if smart.TAVERN_LAST.get("until_midnight"):
+                        g_ = time.gmtime()
+                        wait_min = max(wait_min, (24 * 60 - (g_.tm_hour * 60 + g_.tm_min)) + 5)
+                    elif smart.TAVERN_LAST.get("none_free"):
+                        wait_min = max(wait_min, 60)
+                    if smart.TAVERN_LAST.get("gold_min") and smart.TAVERN_LAST.get("none_free"):
+                        wait_min = min(wait_min, smart.TAVERN_LAST["gold_min"])
                 if name == "daily_objectives" and ok is True and smart.OBJ_MORE[0]:
                     wait_min = 10                            # v521: more finished quests are waiting
                 state[name] = time.time() + wait_min * 60

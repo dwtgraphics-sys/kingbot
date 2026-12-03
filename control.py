@@ -218,7 +218,7 @@ ACCOUNT_FILES = ("profiles_by_char.json", "commanders_by_char.json", "stats_days
                  "buildings.json", "city_buildings.json", "building_pos.json", "research.json", "research_survey.json",
                  "gems_day.json", "gem_sched_state.json", "conduct_trend.json", "conduct_stop.json", "rotation_state.json",
                  "char_alias.json", "task_state.json", "ch_road_learned.json", "mat_scan_cd.json", "observer_in.json",
-                 "built_new.json", "barb_day.json")
+                 "built_new.json", "barb_day.json", "locks_seen.json")
 
 
 def _brain_dir():

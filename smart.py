@@ -2149,7 +2149,14 @@ ROUTINE_NEEDS = {"research": "academy", "materials": "blacksmith", "scout": "sco
                  "sunset_canyon": "sunset_canyon", "tavern": "tavern", "heal": "hospital"}
 # v521 (owner): activities the game opens at a City Hall level, whatever is built - gem gathering from 16,
 # alliance help from 4. Locked in the dashboard with the reason and never started by the bot below that level.
-ROUTINE_MIN_CH = {"gather_gems": 16, "alliance_help": 4, "tavern_legendary": 8}   # v522: legendary chest from 8
+ROUTINE_MIN_CH = {"gather_gems": 16, "alliance_help": 4, "tavern_legendary": 8,    # v522: legendary chest from 8
+                  "read_marches": 3}   # v531 (owner): the armies button on the right is not there at City Hall 2
+LOCK_NAMES = {"gather_gems": "جمع الجواهر", "alliance_help": "مساعدة التحالف", "tavern_legendary": "صندوق الحانة الأسطوري",
+              "read_marches": "الجيوش المرسلة", "research": "البحث العلمي", "materials": "إنتاج المواد", "scout": "الكشافة",
+              "vip_shop": "متجر VIP", "alliance_tech": "تبرعات التحالف", "alliance_gifts": "هدايا التحالف",
+              "rally_fort": "حشد الحصون", "join_rally": "الانضمام للحشود", "merchant": "التاجر الغامض",
+              "sunset_canyon": "وادي الغروب", "tavern": "صناديق الحانة", "heal": "علاج الجرحى",
+              "stone": "الحجر", "gold": "الذهب", "queue_overview": "مراقب الطوابير"}
 
 
 def ch_blocked(name):
@@ -2193,8 +2200,53 @@ def ch_locks():
             elif r == "alliance_help":
                 out["routines"].pop(r, None)                  # the owner's rule: open from level 4
         out["units"] = [u for u, b in UNIT_NEEDS.items() if not has_building(b)]
+        if "read_marches" in out["routines"]:               # v531: nothing to read below that level - no invented armies
+            _c.CITY["marches"] = []
+            _c.CITY["deployed_marches_summary"] = {"active": 0, "total": march_total(_c.CITY.get("marches_max")), "locked": True}
     _c.CITY["ch_locks"] = out
+    try:
+        _locks_opened(out)
+    except Exception as e:
+        log(f"    (lock notice failed: {e!r})")
     return out
+
+
+def _locks_opened(out):
+    """v531 (owner): when something that was locked for this character opens (the City Hall went up, a building was
+    built), the customer gets a notification that says what opened and why."""
+    import control as _c
+    lv = out.get("level")
+    if not lv:
+        return
+    p = os.path.join(BASE, "locks_seen.json")
+    d = load_json(p, {}) if os.path.isfile(p) else {}
+    ck = _char_key()
+    now = dict(out.get("routines") or {})
+    f = _c.CITY.get("ch_facts") or {}
+    if f.get("stone") is False:
+        now["stone"] = f"ch:{f.get('stone_from')}"
+    if f.get("gold") is False:
+        now["gold"] = f"ch:{f.get('gold_from')}"
+    q = _c.CITY.get("queue_overview") or {}
+    if q.get("available") is False:
+        now["queue_overview"] = "game"
+    old = (d.get(ck) or {}).get("locks")
+    if isinstance(old, dict):
+        for k, why in old.items():
+            if k in now:
+                continue
+            nm = LOCK_NAMES.get(k, k)
+            m = re.match(r"ch:(\d+)$", str(why))
+            if m:
+                txt = f"🔓 تم فتح «{nm}»: قاعة المدينة وصلت المستوى {lv} (كان يحتاج المستوى {m.group(1)})."
+            elif why == "game":
+                txt = f"🔓 تم فتح «{nm}»: ظهر الزر في اللعبة عند قاعة المدينة مستوى {lv}."
+            else:
+                txt = f"🔓 تم فتح «{nm}»: المبنى المطلوب صار موجوداً في المدينة (قاعة المدينة مستوى {lv})."
+            notify("info", txt)
+    if old != now:
+        d[ck] = {"locks": now, "level": lv, "at": time.time()}
+        save_json(p, d)
 
 
 def read_city_hall(g, sleep):
@@ -5095,7 +5147,10 @@ def _cmd_page_open(g, img=None):
         img = g.screenshot() if img is None else img
         h, w = img.shape[:2]
         words = " ".join(b[4] for b in _ocr_boxes(img[int(0.70 * h):, int(0.35 * w):], "cmdpage.png", 1.5)).lower()
-        return ("talent" in words and "skill" in words) or "commander power" in words
+        # v531: a young account shows TALENTS only and the reader gave 'Pcnver' for Power - the page was open
+        # but not recognised, so the commanders were never read ("today's rewards" kept its warning)
+        return "talent" in words or "commander power" in words or \
+            bool(re.search(r"comm\w{3,6}r\s+p\w{2,5}r", words))
     except Exception:
         return False
 
@@ -5868,6 +5923,21 @@ def tavern(g, sleep, max_open=12):
     img = g.screenshot()
     h, w = img.shape[:2]
     t = " ".join(_ocr_lines(img[int(0.615 * h):int(0.64 * h), int(0.2 * w):int(0.82 * w)], "tavern_ocr.png", scale=3))
+    if not re.search(r"\d\s*/\s*\d", t):                    # v531: the line sits lower on some layouts (0/3 at y 0.67)
+        t = " ".join(_ocr_lines(img[int(0.645 * h):int(0.70 * h), int(0.2 * w):int(0.82 * w)], "tavern_ocr.png", scale=3)) or t
+    # v531 (owner): the silver chest gives 3 free opens a day at City Hall 2 and 10 at City Hall 25. "Today's Free
+    # Chests: 0/N" = all used: nothing more to do until the game day turns (00:00 UTC).
+    TAVERN_LAST["until_midnight"] = False
+    TAVERN_LAST["none_free"] = (opened == 0)
+    mfc = re.search(r"free\s*chests?\D{0,4}(\d{1,2})\s*/\s*(\d{1,2})", t, re.I)
+    if mfc and int(mfc.group(1)) == 0 and 1 <= int(mfc.group(2)) <= 10:
+        TAVERN_LAST["until_midnight"] = True
+        log(f"  brain: tavern - all {mfc.group(2)} free silver chests of today are used "
+            f"(City Hall {city_hall_level() or '?'}); next look after 00:00 UTC")
+    TAVERN_LAST["gold_min"] = None                           # the golden chest's own free timer, when under a day
+    mg = re.search(r"free\s*in\D{0,3}(?:(\d+)\s*d\s*)?(\d{1,2})\s*[:.]\s*(\d{2})", t, re.I)
+    if mg and not mg.group(1):
+        TAVERN_LAST["gold_min"] = int(mg.group(2)) * 60 + int(mg.group(3)) + 2
     control.CITY["tavern"] = t[:80]
     control.CITY["tavern_read"] = _t.strftime("%H:%M")
     cv2.imwrite(os.path.join(BASE, "claude_out", "tavern_last.png"), img)
