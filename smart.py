@@ -5201,6 +5201,9 @@ def _cmd_tiles(img):
     return sorted(out, key=lambda t: (round(t[1] * 8), t[0]))
 
 
+CMD_DBG = []
+
+
 def _cmd_read_right(g, img):
     """Name (roster name) and level from the right side of the commander page, or (None, 0)."""
     import re as _re, roster
@@ -5215,6 +5218,8 @@ def _cmd_read_right(g, img):
     m = _re.search(r"level\s*(\d{1,2})\s*/\s*\d{1,2}", txt, _re.I)
     if m:
         lvl = int(m.group(1))
+    if not name or not lvl:
+        CMD_DBG.append(txt[:90])
     return name, lvl
 
 
@@ -5235,6 +5240,12 @@ def read_commanders_page(g, sleep):
     for page in range(40):
         img = g.screenshot()
         tiles = _cmd_tiles(img)
+        if page == 0:
+            try:                                             # v532: what the page looked like (a young account reads nothing)
+                cv2.imwrite(os.path.join(__import__("common").BASE, "claude_out", "cmd_full.png"), img)
+                log(f"    commander page: {len(tiles)} portrait tile(s) seen")
+            except Exception:
+                pass
         new = 0
         for (tx, ty, (x1, y1, x2, y2)) in tiles:
             g.click_rel(tx, ty); sleep(1.2)
@@ -5258,7 +5269,8 @@ def read_commanders_page(g, sleep):
         _drag(g, lx, 0.85, lx, 0.40); sleep(1.5)                # next rows of the list
     recover_screen(g)
     if not found:
-        log("  read_commanders: the commander page opened but no name was read")
+        log(f"  read_commanders: the commander page opened but no name was read (right side read: {CMD_DBG[-3:]})")
+        del CMD_DBG[:]
         return {}
     control.CITY["commanders"] = [{"name": n, "img": a, "level": levels.get(n, 0)} for n, a in found.items()]
     control.CITY["commanders_at"] = _t.strftime("%Y-%m-%d %H:%M")
@@ -9108,6 +9120,11 @@ def read_marches(g, sleep):
     """Map view: every army card in the right column -> status icon, commander portrait, then click it:
     a resource tile popup gives the tile, coordinates and gathering quantity; an army on the move/standing gives
     its troop count (label above it) and coordinates (top bar = camera centre). Result -> control.CITY['marches']."""
+    if ch_blocked("read_marches"):                           # v532: no armies button below that level - nothing to read
+        import control as _cb
+        _cb.CITY["marches"] = []
+        _cb.CITY["deployed_marches_summary"] = {"active": 0, "total": march_total(_cb.CITY.get("marches_max")), "locked": True}
+        return True
     import cv2, base64, re, control, numpy as np, time as _t
     recover_screen(g); sleep(1)
     if _queue_cards(g):
