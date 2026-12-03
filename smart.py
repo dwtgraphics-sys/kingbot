@@ -355,6 +355,25 @@ def march_total(mx=None):
     return mx or table
 
 
+UNLOCK_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "unlock_learned.json")
+
+
+def unlock_levels(learn=None):
+    """v520: the City Hall level that opens the Quarry (stone) and the Goldmine (gold). The guides said 4 and 10; the
+    game's own Build menu said 'Upgrade City Hall to Level 6 to unlock!' on the Quarry card (3 Dec) - what the
+    game writes on the card wins and is remembered (game knowledge, not account data)."""
+    d = load_json(UNLOCK_FILE, {})
+    if learn:
+        ch = False
+        for k, v in learn.items():
+            if k in ("stone_from", "gold_from") and isinstance(v, int) and 2 <= v <= 25 and d.get(k) != v:
+                d[k] = v; ch = True
+        if ch:
+            save_json(UNLOCK_FILE, d)
+            log(f"  brain: learned from the Build menu - Quarry from City Hall {d.get('stone_from', 4)}, Goldmine from City Hall {d.get('gold_from', 10)}")
+    return int(d.get("stone_from") or 4), int(d.get("gold_from") or 10)
+
+
 def ch_facts():
     """v514 (owner): what the City Hall level opens - kept in one place and sent to the dashboard.
     Sources: the city hall guides (march queues CH 5 / 11 / 17 / 22; Quarry from CH 4, Goldmine from CH 10) and
@@ -362,8 +381,9 @@ def ch_facts():
     there is a Goldmine, so a 3-value bar is food, wood, gems and a 4-value bar is food, wood, stone, gems."""
     import control
     ch = city_hall_level()
-    f = {"ch": ch, "marches": march_slots(ch) if ch else None, "stone_from": 4, "gold_from": 10,
-         "stone": (ch >= 4) if ch else None, "gold": (ch >= 10) if ch else None, "build_from": 2}
+    sf, gf = unlock_levels()
+    f = {"ch": ch, "marches": march_slots(ch) if ch else None, "stone_from": sf, "gold_from": gf,
+         "stone": (ch >= sf) if ch else None, "gold": (ch >= gf) if ch else None, "build_from": 2}
     control.CITY["ch_facts"] = f
     return f
 
@@ -2205,7 +2225,7 @@ def _ch_set(lv, src=""):
         s_ = _c.CITY.get("deployed_marches_summary")
         if isinstance(s_, dict):
             s_["total"] = march_total(_c.CITY.get("marches_max"))
-        log(f"  brain: City Hall {lv} -> {f['marches']} march slot(s); stone {'open' if f['stone'] else 'from level 4'}, gold {'open' if f['gold'] else 'from level 10'}")
+        log(f"  brain: City Hall {lv} -> {f['marches']} march slot(s); stone {'open' if f['stone'] else 'from level %s' % f['stone_from']}, gold {'open' if f['gold'] else 'from level %s' % f['gold_from']}")
     except Exception:
         pass
 
@@ -2247,26 +2267,71 @@ SMART["read_city_hall"] = read_city_hall
 BUILT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "built_new.json")
 
 
-def _build_cards(img):
-    """The cards of the open Build menu -> [{x, name, built, total, locked}] left to right ([] = menu not seen)."""
+def _build_words(img):
     h, w = img.shape[:2]
     y0 = int(0.62 * h)
     boxes = _ocr_boxes(img[y0:, :], "build_menu.png", 2.0)
-    words = [((b[0] + b[2]) / 2 / w, (y0 + (b[1] + b[3]) / 2) / h, str(b[4]).strip()) for b in boxes]
-    if not any(re.search(r"built|building time", t, re.I) for _x, _y, t in words):
-        log(f"    build menu: no 'Built' / 'Building time' among {len(words)} word(s): {[t for _x, _y, t in words][:14]}")
+    return [((b[0] + b[2]) / 2 / w, (y0 + (b[1] + b[3]) / 2) / h, str(b[4]).strip()) for b in boxes]
+
+
+def _build_menu_open(words):
+    """v520: the Build menu is on screen - its tab names, a coloured card ('Built x/y') or a grey one."""
+    return any(re.search(r"built|building time|upgrade\s*city\s*hall|^(economic|military|decorative)$", t, re.I)
+               for _x, _y, t in words)
+
+
+def _build_cards(img):
+    """The cards of the open Build menu -> [{x, name, built, total, locked, need, more}] left to right ([] = menu not
+    seen). A coloured card says 'Built x/y'. A grey card says 'Upgrade City Hall to Level N to unlock!' (not there
+    yet) or '... to build more!' (all that this level allows are built) - seen on 3 Dec on a City Hall 2 account,
+    where every card was grey and the first version took the menu for 'not opened'."""
+    words = _build_words(img)
+    if not _build_menu_open(words):
+        log(f"    build menu: not recognised among {len(words)} word(s): {[t for _x, _y, t in words][:14]}")
         return []
     cards = {}
     for x, y, t in words:
         m = re.match(r"^(\d{1,2})\s*/\s*(\d{1,2})$", t.replace(" ", ""))
         if m and y > 0.90 and int(m.group(2)) >= 1 and int(m.group(1)) <= int(m.group(2)):
-            cards[round(x, 2)] = {"x": x - 0.045, "built": int(m.group(1)), "total": int(m.group(2)), "name": "", "locked": False}
+            cards[round(x, 2)] = {"x": x - 0.045, "built": int(m.group(1)), "total": int(m.group(2)), "name": "",
+                                  "locked": False, "need": None, "more": False}
+            continue
+        m = re.search(r"upgrade\s*city\s*hall\s*to\s*level\s*([0-9SsOoIlB]{1,2})", t, re.I)
+        if m and y > 0.86:
+            raw = m.group(1).translate(str.maketrans("SsOoIlB", "5500118"))
+            need = int(raw) if raw.isdigit() and 2 <= int(raw) <= 25 else None
+            cards[round(x, 2)] = {"x": x, "built": 0, "total": 0, "name": "", "locked": True, "need": need, "more": False}
     for cx, c in cards.items():
         near = [(abs(x - c["x"]), y, t) for x, y, t in words if abs(x - c["x"]) < 0.075]
         names = sorted((y, t) for d, y, t in near if 0.78 <= y <= 0.84 and re.search(r"[A-Za-z]{3,}", t))
         c["name"] = " ".join(t for _y, t in names)[:40]
-        c["locked"] = any(re.search(r"upgrade|unlock|city hall", t, re.I) for d, y, t in near)
+        if c["locked"]:
+            c["more"] = any(re.search(r"build\s*more", t, re.I) for d, y, t in near)
+        else:
+            c["locked"] = any(re.search(r"upgrade|unlock|city hall", t, re.I) for d, y, t in near)
     return [cards[k] for k in sorted(cards)]
+
+
+def _build_close(g, sleep):
+    """v520: the Build menu has no X and no BACK, so the usual screen recovery could not close it and the bot stood
+    in front of it for minutes. A tap on the dimmed city above the cards closes it; the key B is the second try.
+    ESC is never used."""
+    from common import press_key
+    for how in ("tap", "key", "tap"):
+        try:
+            if not _build_menu_open(_build_words(g.screenshot())):
+                return True
+            if how == "tap":
+                g.click_rel(0.50, 0.30)
+            else:
+                press_key("b")
+            sleep(1.6)
+        except Exception:
+            break
+    try:
+        return not _build_menu_open(_build_words(g.screenshot()))
+    except Exception:
+        return False
 
 
 def _build_confirm(g, sleep):
@@ -2338,6 +2403,7 @@ def build_new(g, sleep, max_builds=3):
 
     if not open_menu():
         log("  ! build_new: the Build menu did not open with the key B")
+        _build_close(g, sleep)
         recover_screen(g)
         return "retry"
     done = 0
@@ -2353,9 +2419,23 @@ def build_new(g, sleep, max_builds=3):
                 pass
             cards = _build_cards(img)
             for c in cards:
-                rec["cards"][(c["name"] or f"{tab} card at {c['x']:.2f}")] = {"built": c["built"], "total": c["total"], "locked": c["locked"], "tab": tab}
+                rec["cards"][(c["name"] or f"{tab} card at {c['x']:.2f}")] = {"built": c["built"], "total": c["total"], "locked": c["locked"], "tab": tab,
+                                                                              "need": c.get("need"), "more": bool(c.get("more"))}
+            try:                                              # v520: the cards say where stone and gold open
+                lr = {}
+                for c in cards:
+                    if c.get("need") and not c.get("more"):
+                        if re.search(r"quarry", c["name"], re.I):
+                            lr["stone_from"] = c["need"]
+                        elif re.search(r"gold\s*mine", c["name"], re.I):
+                            lr["gold_from"] = c["need"]
+                if lr:
+                    unlock_levels(lr); ch_facts()
+            except Exception:
+                pass
             todo = [c for c in cards if c["built"] < c["total"] and not c["locked"]]
-            log(f"  build_new [{tab}]: " + (", ".join(f"{c['name'] or '?'} {c['built']}/{c['total']}" + (" locked" if c["locked"] else "") for c in cards) or "no card read"))
+            log(f"  build_new [{tab}]: " + (", ".join(f"{c['name'] or '?'} " + (f"{c['built']}/{c['total']}" if c["total"] else ("more" if c.get("more") else "opens")
+                                                                         + f" at City Hall {c.get('need') or '?'}") for c in cards) or "no card read"))
             if not todo or done >= max_builds:
                 break
             c = todo[0]
@@ -2375,13 +2455,15 @@ def build_new(g, sleep, max_builds=3):
                 break
         if stop:
             break
+    _build_close(g, sleep)
     recover_screen(g)
     store[ck] = rec
     save_json(BUILT_FILE, store)
     control.CITY["build_new"] = {"char": ck, "ch": ch, "at": rec["at"], "built": rec["built"],
                                  "cards": [dict(v, name=k) for k, v in rec["cards"].items()]}
-    log(f"  build_new: {done} new building(s) started; {sum(1 for v in rec['cards'].values() if v['built'] >= v['total'])} already complete, "
-        f"{sum(1 for v in rec['cards'].values() if v['locked'])} wait for a higher City Hall")
+    log(f"  build_new: {done} new building(s) started; {sum(1 for v in rec['cards'].values() if v['total'] and v['built'] >= v['total']) + sum(1 for v in rec['cards'].values() if v.get('more'))} already complete, "
+        f"{sum(1 for v in rec['cards'].values() if v['locked'])} wait for a higher City Hall"
+        + (f" (next at level {min(v['need'] for v in rec['cards'].values() if v.get('need'))})" if any(v.get('need') for v in rec['cards'].values()) else ""))
     return True
 
 
