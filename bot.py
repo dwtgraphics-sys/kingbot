@@ -2818,6 +2818,20 @@ def main():
             if ss_state != "active" and not RUN_NOW[0]:
                 idle(ss_wait, state="sleeping", task="smart schedule: " + ("on a break" if ss_state == "break" else "daily hours used up"))
                 continue
+            # v511: the login check comes BEFORE the character rotation. On 3 Dec the bot started with the game at its
+            # Log In window and first tried to switch character there (pressed X, tapped for the profile) before it
+            # noticed the login. Nothing is pressed on a signed-out game.
+            try:
+                if game_login.find_login_window(0):
+                    login_wait()
+                    continue
+                if smart.signed_out():
+                    signed_out_wait()
+                    continue
+            except (Stop, NewSettings, SystemExit, pyautogui.FailSafeException):
+                raise
+            except Exception as e:
+                log(f"! login check before rotation failed: {e!r}")
             try:
                 settings = rotation_settings(settings)
             except (Stop, NewSettings, SystemExit, pyautogui.FailSafeException):
