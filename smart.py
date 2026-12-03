@@ -4367,9 +4367,12 @@ def _barb_search(g, sleep, lo, hi):
     try:                                                     # v315: "Max Lvl 21 Barbarians can be attacked."
         img = g.screenshot(); h, w = img.shape[:2]
         txt = " ".join(_ocr_lines(img[int(0.70 * h):int(0.86 * h), int(0.05 * w):int(0.55 * w)], "barb_max.png", scale=2))
-        m = re.search(r"max\s*l\s*v\s*l?\.?\s*(\d{1,2})", txt, re.I)
-        if m:
-            mx = int(m.group(1))
+        m = re.search(r"max\s*l\s*v\s*\w?\.?\s*([0-9SsZzOoIl]{1,2})\b", txt, re.I)   # v527: 'Lvi', 'Z' for 2 ...
+        if not m:
+            log(f"    barbarians: the 'Max Lvl' line was not read ({txt[:60]!r})")
+        raw = m.group(1).translate(str.maketrans("SsZzOoIl", "55220011")) if m else ""
+        if raw.isdigit() and 1 <= int(raw) <= 55:
+            mx = int(raw)
             import control as _c
             _c.CITY["barb_max"] = mx
             if int(hi) > mx:
@@ -4400,6 +4403,15 @@ def _barb_search(g, sleep, lo, hi):
                 pos = _barb_find_attack(g)
                 if pos:
                     return pos, int(need or lvl)
+                P2 = _search_panel(g)                        # v527: that button opens the search panel again,
+                if P2:                                       # already set to the level the game allows
+                    g.click_rel(*P2["search"]); sleep(3.5)
+                    pos = _barb_find_attack(g)
+                    if pos:
+                        import control as _c
+                        if need:
+                            _c.CITY["barb_max"] = int(need)
+                        return pos, int(need or lvl)
                 lk2 = _barb_locked(g)
                 if lk2:                                      # still locked: one more step down the chain
                     g.click_rel(*lk2[1]); sleep(3.5)
