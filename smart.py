@@ -4266,7 +4266,8 @@ def _barb_locked(g):
     boxes = _ocr_boxes(img, "barb_locked.png")
     need, tx, ty, sp = 0, None, None, None
     for x1, y1, x2, y2, t in boxes:
-        m = re.search(r"defeat\s*l\s*v\s*\w?\s*([0-9SsZzOoIl]{1,2})\b", t, re.I)
+        m = re.search(r"defeat\s*l\s*v\s*[a-z|!]?\s*(\d{1,2})\b", t, re.I) or \
+            re.search(r"defeat\s*l\s*v\s*[a-z|!]?\s*([SsZzOo])\b", t)          # v528: digits first ('Lv l 3' was read as 1)
         if m or re.search(r"please\s*defeat|barbarians\s*first", t, re.I):
             tx, ty = (x1 + x2) / 2 / w, (y1 + y2) / 2 / h
             if m:
@@ -4463,6 +4464,34 @@ def _queue_cards(g, img=None):
     return out
 
 
+def _queue_open(g, img=None):
+    """The dark 'Queue n/m' column of the ATTACK panel is on screen (whatever its cards look like)."""
+    import cv2
+    img = g.screenshot() if img is None else img
+    h, w = img.shape[:2]
+    v = cv2.cvtColor(img[int(0.26 * h):int(0.75 * h), int(0.935 * w):int(0.995 * w)], cv2.COLOR_BGR2HSV)[:, :, 2]
+    return (v < 110).mean() >= 0.35
+
+
+def _popup_march(g, sleep):
+    """v528: the orange March button of the army popup that is ALREADY open next to the queue column. On an account
+    with one march slot ('Queue 1/1') the game opens it by itself for the only army, and that army's card sits
+    higher than the 5-slot layout this bot measured - the card was not found and the chain stopped (3 Dec)."""
+    import cv2
+    img = g.screenshot()
+    h, w = img.shape[:2]
+    if not _queue_open(g, img):
+        return False
+    x0, x1, y0, y1 = int(0.76 * w), int(0.93 * w), int(0.12 * h), int(0.80 * h)
+    m = cv2.inRange(cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2HSV), (12, 150, 190), (28, 255, 255))
+    n, _, st, cen = cv2.connectedComponentsWithStats(m)
+    best = max(range(1, n), key=lambda i: st[i][4], default=None)
+    if best is None or st[best][4] < 400 or st[best][2] < 0.05 * w:
+        return False
+    g.click_rel((x0 + cen[best][0]) / w, (y0 + cen[best][1]) / h); sleep(3)
+    return True
+
+
 def _card_march(g, sleep, card):
     """Click an army card in the queue column, then the orange March in its popup. True if pressed."""
     import cv2
@@ -4484,11 +4513,11 @@ def _card_march(g, sleep, card):
 def _barb_close(g, sleep):
     """Close the ATTACK queue panel without marching: tap empty map spots until the column is gone."""
     for spot in ((0.42, 0.82), (0.30, 0.55), (0.60, 0.30)):
-        if not _queue_cards(g):
+        if not (_queue_cards(g) or _queue_open(g)):          # v528: the column counts even when no card was read
             break
         g.click_rel(*spot); sleep(1.5)
         recover_screen(g); sleep(0.5)
-    if _queue_cards(g):
+    if _queue_cards(g) or _queue_open(g):
         log("  ! attack_barbarians: the army panel did not close")
         _barb_shot(g, "ba_stuck.png")
 
@@ -4959,6 +4988,20 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
                     _card_march(g, sleep, pick)
                 sent = not g.find_image("btn_use", 0.85)
                 army_out = army_out or sent
+        if not sent and not g.find_image("btn_new_troop", 0.78) and _popup_march(g, sleep):   # v528
+            log("    the army's March button was already open - pressed")
+            for _ in range(2):
+                if not g.find_image("btn_use", 0.85):
+                    break
+                if not (use_ap_items and _ap_refill(g, sleep)):
+                    log("  attack_barbarians: action points finished" +
+                        ("" if use_ap_items else " (reserve AP items are off)") + " - stopping for 1 hour")
+                    BARB_STATE["stop_until"] = _t.time() + 3600; BARB_STATE["need_full"] = True
+                    _barb_close(g, sleep)
+                    return True
+                _popup_march(g, sleep)
+            sent = not g.find_image("btn_use", 0.85)
+            army_out = army_out or sent
         if not sent and army_out:
             _barb_shot(g, "ba_nomarch.png")
             log("  ! attack_barbarians: the army on the map did not march - stopping the chain")
