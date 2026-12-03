@@ -144,6 +144,7 @@ def _write_live(data=None, info=None):
                        doctor=data.get("doctor") if isinstance(data.get("doctor"), dict) else {})
         if info:
             cur.update({k: info.get(k) for k in ("state", "task") if k in info})
+        cur["private_hold"] = bool(os.path.isfile(HOLD_FILE))   # v508: the observer and the stream keep quiet too
         import time as _t
         cur["ts"] = _t.time()
         tmp = LIVE_FILE + ".tmp"
@@ -199,6 +200,138 @@ _ISO_WARN = {"at": 0.0}
 _OBS_PUSH = {"key": None}
 OBS_STATE_FILE = os.path.join(BASE_DIR, "observer_state.json")
 OBS_IN_FILE = os.path.join(BASE_DIR, "observer_in.json")
+
+
+# ---------- v508 PRIV-01: nothing of an account leaves the server while the game is signed out ----------
+# The owner hands a server from one customer to the next. While the game waits for a login (or the account is
+# signed out) the status upload carries no account data at all; after the login the data stays held back until the
+# bot has read the governor profile. A known governor (same account) -> everything is shown again. An unknown one
+# (new customer) -> the old account's files are MOVED to old_account/<time>/ (nothing is deleted) and the bot
+# starts clean.
+HOLD_FILE = os.path.join(BASE_DIR, "private_hold.json")
+HOLD_KEEP = ("game_login", "action_done", "action_progress", "captcha")      # what the dashboard still needs
+HOLD_MAX_S = 90 * 60                                                          # never hold a readable account back for longer
+ACCOUNT_FILES = ("profiles_by_char.json", "commanders_by_char.json", "stats_days.json", "persist_city.json", "daycheck.json",
+                 "buildings.json", "city_buildings.json", "building_pos.json", "research.json", "research_survey.json",
+                 "gems_day.json", "gem_sched_state.json", "conduct_trend.json", "conduct_stop.json", "rotation_state.json",
+                 "char_alias.json", "task_state.json", "ch_road_learned.json", "mat_scan_cd.json", "observer_in.json")
+
+
+def _norm_name(n):
+    return "".join(ch for ch in str(n or "").lower() if ch.isalnum())
+
+
+def private_hold():
+    """The hold record, or None."""
+    try:
+        return load_json(HOLD_FILE, None) if os.path.isfile(HOLD_FILE) else None
+    except Exception:
+        return None
+
+
+def private_hold_begin(why=""):
+    """Called when the bot finds the game signed out / waiting for a login. Remembers who the account was."""
+    try:
+        if os.path.isfile(HOLD_FILE):
+            return
+        import time as _t
+        gids, names = set(), set()
+        prof = CITY.get("profile") or {}
+        if prof.get("gid"):
+            gids.add(str(prof["gid"]))
+        names.add(_norm_name(prof.get("name")))
+        pb = load_json(os.path.join(BASE_DIR, "profiles_by_char.json"), {}) if os.path.isfile(os.path.join(BASE_DIR, "profiles_by_char.json")) else {}
+        if isinstance(pb, dict):
+            for k, v in pb.items():
+                names.add(_norm_name(k))
+                if isinstance(v, dict):
+                    names.add(_norm_name(v.get("name")))
+                    if v.get("gid"):
+                        gids.add(str(v["gid"]))
+        for c in (CITY.get("characters") or []):
+            if isinstance(c, dict):
+                names.add(_norm_name(c.get("name")))
+        names.discard("")
+        tmp = HOLD_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"since": _t.time(), "why": why, "gids": sorted(gids), "names": sorted(names), "login_at": 0}, f, ensure_ascii=False)
+        os.replace(tmp, HOLD_FILE)
+    except Exception:
+        pass
+
+
+def private_hold_login():
+    """The login window is gone: the hold now waits for the first profile read."""
+    try:
+        h = private_hold()
+        if h and not h.get("login_at"):
+            import time as _t
+            h["login_at"] = _t.time()
+            with open(HOLD_FILE, "w", encoding="utf-8") as f:
+                json.dump(h, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _hold_end():
+    try:
+        os.remove(HOLD_FILE)
+    except Exception:
+        pass
+
+
+def private_release(prof, log=None):
+    """Called after every profile read. Ends the hold: same account -> show again; new account -> archive the old one."""
+    h = private_hold()
+    if not h or not isinstance(prof, dict):
+        return None
+    gid, name = str(prof.get("gid") or ""), _norm_name(prof.get("name"))
+    known_g, known_n = set(h.get("gids") or []), set(h.get("names") or [])
+    if not gid and not name:
+        return None                                           # nothing readable yet - keep holding
+    near = False                                              # the name is read by OCR: a close match is the same name
+    if name and known_n:
+        import difflib
+        near = any(difflib.SequenceMatcher(None, name, k).ratio() >= 0.6 or (len(k) >= 4 and (k in name or name in k)) for k in known_n)
+    if (not known_g and not known_n) or (gid and gid in known_g) or (name and name in known_n) or near:
+        _hold_end()
+        if log:
+            log("  privacy: the same account is back - its data is shown again")
+        return "same"
+    if not gid or not name:
+        return None                                           # a new account is only accepted with both read
+    import time as _t, shutil
+    dest = os.path.join(BASE_DIR, "old_account", _t.strftime("%Y%m%d-%H%M%S"))
+    moved = 0
+    try:
+        os.makedirs(dest, exist_ok=True)
+        for fn in ACCOUNT_FILES:
+            p = os.path.join(BASE_DIR, fn)
+            if os.path.isfile(p):
+                shutil.move(p, os.path.join(dest, fn))
+                moved += 1
+    except Exception as e:
+        if log:
+            log(f"  ! privacy: archive failed: {e!r}")
+    for k in list(CITY.keys()):
+        if k not in HOLD_KEEP and k != "profile":
+            CITY.pop(k, None)
+    RESOURCES.clear()
+    _hold_end()
+    if log:
+        log(f"  privacy: a different account signed in - the previous account's data was moved to old_account ({moved} files) and the dashboard starts clean")
+    return "new"
+
+
+def _held():
+    h = private_hold()
+    if not h:
+        return False
+    import time as _t
+    if h.get("login_at") and _t.time() - float(h["login_at"]) > HOLD_MAX_S:
+        _hold_end()                                           # the profile could not be read for 90 min: keep the data, show it
+        return False
+    return True
 
 
 def observer_push():
@@ -523,10 +656,13 @@ class Control:
         return ok
 
     def write_status(self, **info):
-        if RESOURCES:
+        held = _held()                                        # v508 PRIV-01
+        if RESOURCES and not held:
             info.setdefault("resources", dict(RESOURCES))
         if CITY:
-            info.setdefault("city", dict(CITY))
+            info.setdefault("city", {k: v for k, v in CITY.items() if k in HOLD_KEEP} if held else dict(CITY))
+        if held:
+            info["private_hold"] = True
         info.setdefault("server_id", server_config.server_id())
         info.setdefault("sys", _sys_stats())
         self.last = dict(info, version=local_version(), updated=_now())

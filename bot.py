@@ -1232,6 +1232,11 @@ def signed_out_wait():
     """The account is signed out: click nothing. Answer the dashboard and look at the screen every 2 minutes -
     when the city or the map shows again, someone logged in and the bot works again."""
     log("The game account is signed out - the bot waits (no clicks) until someone logs in again.")
+    try:
+        import control as _c
+        _c.private_hold_begin("signed out")                  # v508 PRIV-01
+    except Exception:
+        pass
     last_look = 0
     while smart.signed_out():
         check_stop()
@@ -1262,6 +1267,11 @@ def login_wait():
     the dashboard shows a form, the customer sends the email and then the code (actions game_login_email /
     game_login_code, done by game_login.py). Ends when the Log In window is gone."""
     log("The game is waiting for a login (Log In window) - the bot waits for the email + code from the dashboard.")
+    try:
+        import control as _c
+        _c.private_hold_begin("login window")                # v508 PRIV-01: no account data leaves the server now
+    except Exception:
+        pass
     if game_login.STATE.get("stage") in ("", "logged_in"):
         game_login.set_stage("need_email", "اللعبة تنتظر تسجيل الدخول - أدخل البريد من لوحة التحكم")
         try:
@@ -1299,6 +1309,11 @@ def login_wait():
     if game_login.STATE.get("stage") not in ("", "logged_in"):
         game_login.set_stage("logged_in", "نافذة الدخول أُغلقت")
     log("The Log In window is gone - the bot works again.")
+    try:
+        import control as _c
+        _c.private_hold_login()                              # v508: held back until the governor profile is read
+    except Exception:
+        pass
     ctl.write_status(state="working", task="تم تسجيل الدخول - يبدأ العمل")
     time.sleep(10)
 

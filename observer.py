@@ -264,6 +264,8 @@ def main():
                        "v": VERSION, "screen": screen, "frozen_s": state["frozen_s"], "ocr_fail": ocr_fail,
                        "started": getattr(main, "_t0", None), "resources_age": int(time.time() - res_ts) if res_ts else None},
                    "resources": res, "city": panels.get("city") or {}}
+            if live.get("private_hold"):                      # v508 PRIV-01: the game is signed out - no account data
+                doc["resources"], doc["city"] = {}, {}
             if isinstance(strm, dict):
                 doc["stream"] = strm
             up.put(doc)

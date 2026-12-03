@@ -442,6 +442,8 @@ def wanted(live):
         return False, "switched off in the dashboard"
     if not live.get("running", True):
         return False, "the bot is paused"
+    if live.get("private_hold"):                         # v508 PRIV-01: no picture while the game is signed out
+        return False, "the game is waiting for a login"
     st = live.get("stream") or {}
     if st.get("on_demand") is not False:                 # v247: stream only while someone watches the dashboard
         try:

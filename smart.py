@@ -7137,6 +7137,11 @@ def clear_signed_out(why=""):
         if os.path.isfile(SIGNED_OUT_FILE):
             os.remove(SIGNED_OUT_FILE)
             log("  sign-out: cleared" + (f" ({why})" if why else "") + " - the bot works again")
+            try:
+                import control as _c
+                _c.private_hold_login()                      # v508 PRIV-01
+            except Exception:
+                pass
     except Exception:
         pass
 
@@ -8111,6 +8116,10 @@ def read_profile(g, sleep):
             if same and old.get(k) and not prof.get(k):         # v363: never another account's power/KP
                 prof[k] = old[k]
         control.CITY["profile"] = prof
+        try:
+            control.private_release(prof, log)               # v508 PRIV-01: same account -> shown again; new -> clean start
+        except Exception as e:
+            log(f"    ! privacy release: {e!r}")
         _persist_save()
         log(f"  read_profile: {prof.get('name', '?')} [{prof.get('tag', '')}] power {prof.get('power')} KP {prof.get('kp')} VIP {vip}")
     finally:
