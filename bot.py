@@ -1946,6 +1946,15 @@ def _refresh_after_switch():
             save_json(pf, store)
         st = load_json(TASK_STATE_FILE, {})
         st["read_profile"] = time.time() + 60 * 60
+        # v513 (owner): the City Hall level is read after every character switch - buildings, march slots and the
+        # Queue Overview depend on it, and each character has its own.
+        try:
+            ctl.write_status(state="working", task="reading this character's City Hall level")
+            smart.read_city_hall(g, sleep)
+        except (Stop, SystemExit, pyautogui.FailSafeException):
+            raise
+        except Exception as e:
+            log(f"  ! City Hall read after the switch failed: {e!r}")
         # v505 (owner): this character's commanders (picture + level) once per game day (was weekly): on its first
         # turn after 00:00 UTC. The day mark is per character (daily_key), the result goes to the day table.
         _cday = datetime.datetime.utcnow().strftime("%Y-%m-%d")

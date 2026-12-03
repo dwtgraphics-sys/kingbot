@@ -613,9 +613,14 @@ def open_panel(g, sleep):
     import smart
     img = g.screenshot()
     if panel_visible(img):
+        smart.qo_learn(True)                              # v513 QO-01
         return img
     from common import hotkey_open                       # v358: J = Troops shortcut, checked by the panel colour
+    if smart.qo_state() is False:                        # v513: this account has no Queue Overview yet - only a look, no key, no press
+        boxes, img = smart.queue_panel(g, sleep)
+        return img
     if hotkey_open(g, "j", lambda: panel_visible(g.screenshot()), 2.5, "the Queue Overview"):
+        smart.qo_learn(True)
         return g.screenshot()
     boxes, img = smart.queue_panel(g, sleep)
     if img is not None:

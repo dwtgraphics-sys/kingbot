@@ -2161,6 +2161,10 @@ def read_city_hall(g, sleep):
         _c.CITY["city_hall_read"] = time.strftime("%Y-%m-%d %H:%M")
         log(f"  read_city_hall: City Hall level {lv}" + (f" (was {old})" if old and old != lv else ""))
         ch_locks()
+        try:
+            qo_publish()                                      # v513: the dashboard learns whether the Queue monitor is open at this level
+        except Exception:
+            pass
     else:
         log("  ! read_city_hall: could not read the level")
     return True
@@ -6066,6 +6070,89 @@ def goto_map(g, sleep, label=""):
     return True
 
 
+# ---------- v513 QO-01 (owner): when does an account HAVE the Queue Overview? ----------
+# No guide found on the web names the City Hall level that adds the Queue Overview button (searched 3 Dec 2026: the
+# guides list march queues - CH 5 / 11 / 17 / 22 - and buildings, not this button). So the bot learns it: every
+# time it sees the button (or opens the panel) and every time the button is not on the city screen, it notes the
+# City Hall level. From these notes:  yes_min = the lowest level where an account had it,  no_max = the highest
+# level where an account did not. A character without the button is not pressed on its "remembered" spot (a new
+# city has its quest book there), and the dashboard shows the Queue monitor locked with the reason.
+QO_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "queue_unlock.json")
+import json as _qo_json
+
+
+def _qo_load():
+    try:
+        with open(QO_FILE, encoding="utf-8") as f:
+            d = _qo_json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def qo_state():
+    """True = this character has the Queue Overview, False = it does not (yet), None = not known."""
+    d = _qo_load()
+    try:
+        ck = str(_char_key() or "")
+    except Exception:
+        ck = ""
+    c = (d.get("chars") or {}).get(ck) or {}
+    ch = city_hall_level()
+    if c.get("has") is True:
+        return True
+    if c.get("has") is False and int(c.get("miss") or 0) >= 2 and (not ch or not c.get("ch") or int(ch) <= int(c["ch"])):
+        return False
+    if ch and d.get("no_max") is not None and int(ch) <= int(d["no_max"]) and not (d.get("yes_min") and int(ch) >= int(d["yes_min"])):
+        return False
+    return None
+
+
+def qo_publish():
+    import control
+    d = _qo_load()
+    st = qo_state()
+    control.CITY["queue_overview"] = {"available": st, "ch": city_hall_level(), "need": d.get("yes_min"), "no_max": d.get("no_max")}
+    return st
+
+
+def qo_learn(has):
+    """One observation: the Queue Overview is / is not on this character's city screen."""
+    try:
+        d = _qo_load()
+        ck = str(_char_key() or "")
+        ch = city_hall_level()
+        chars = d.setdefault("chars", {})
+        c = chars.get(ck) or {}
+        was = c.get("has")
+        if has:
+            c = {"has": True, "ch": ch, "miss": 0, "at": time.strftime("%Y-%m-%d %H:%M")}
+            if ch:
+                d["yes_min"] = min(int(d.get("yes_min") or 99), int(ch))
+                if d.get("no_max") is not None and int(d["no_max"]) >= int(d["yes_min"]):
+                    d["no_max"] = int(d["yes_min"]) - 1
+        else:
+            if c.get("has") is True and (not ch or not c.get("ch") or int(ch) >= int(c["ch"])):
+                return                                         # it was seen on this character before: a missed look, not a missing button
+            c = {"has": False, "ch": ch, "miss": int(c.get("miss") or 0) + 1, "at": time.strftime("%Y-%m-%d %H:%M")}
+            if ch and c["miss"] >= 2 and not (d.get("yes_min") and int(ch) >= int(d["yes_min"])):
+                d["no_max"] = max(int(d.get("no_max") or 0), int(ch))
+        chars[ck] = c
+        if len(chars) > 60:
+            for k in sorted(chars, key=lambda k: chars[k].get("at", ""))[:len(chars) - 60]:
+                chars.pop(k, None)
+        tmp = QO_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            _qo_json.dump(d, f, ensure_ascii=False)
+        os.replace(tmp, QO_FILE)
+        if was is not c["has"]:
+            log(f"  brain: Queue Overview {'is' if has else 'is NOT'} on this account (City Hall level {ch or '?'}); "
+                f"learned so far: seen from level {d.get('yes_min') or '?'}, absent up to level {d.get('no_max') if d.get('no_max') is not None else '?'}")
+        qo_publish()
+    except Exception as e:
+        log(f"    (qo_learn: {e!r})")
+
+
 def queue_panel(g, sleep):
     """v164: open the game's Queue Overview (the three-line button at the top-left).
 
@@ -6093,10 +6180,16 @@ def queue_panel(g, sleep):
     img = g.screenshot()
     boxes, opened = read(img)
     if opened:                       # v165: already open - do not click the button again
+        qo_learn(True)
         return boxes, img
 
     import common as _cm
     spot = find_element(g, "queue_button", img=img, allow_fallback=False)
+    if not spot and qo_state() is not True:
+        # v513 QO-01: the button is not on the screen and this character never had it: nothing is pressed
+        qo_learn(False)
+        log(f"  queue: no Queue Overview button on this account yet (City Hall level {city_hall_level() or 'not read'}) - nothing pressed")
+        return [], None
     if not spot:
         # v396: the button is not SEEN - what follows are presses on remembered spots. On an account that has no
         # queue button yet (a new city: its quest book sits there) they opened other windows, every round. After
@@ -6115,6 +6208,7 @@ def queue_panel(g, sleep):
             boxes, opened = read(img)
             if opened:
                 _cm.backoff_ok("ui:queue_button")
+                qo_learn(True)
                 return boxes, img
         if attempt == 0:
             press_key("esc"); sleep(1.2)
