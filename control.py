@@ -218,7 +218,7 @@ ACCOUNT_FILES = ("profiles_by_char.json", "commanders_by_char.json", "stats_days
                  "buildings.json", "city_buildings.json", "building_pos.json", "research.json", "research_survey.json",
                  "gems_day.json", "gem_sched_state.json", "conduct_trend.json", "conduct_stop.json", "rotation_state.json",
                  "char_alias.json", "task_state.json", "ch_road_learned.json", "mat_scan_cd.json", "observer_in.json",
-                 "built_new.json")
+                 "built_new.json", "barb_day.json")
 
 
 def _brain_dir():
@@ -527,7 +527,12 @@ def _smart_names():
     except Exception:
         return []
 
-def _opt_ok(v):
+def _opt_ok(v, deep=True):
+    # v525: a list of small option maps is accepted too (barbarian troop queues, extra marches - the extra marches
+    # of v128 were dropped here silently and never reached the bot)
+    if deep and isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
+        return len(v) <= 8 and all(len(x) <= 12 and all(isinstance(k, str) and len(k) <= 30 and _opt_ok(y, False)
+                                                         for k, y in x.items()) for x in v)
     if isinstance(v, (bool, int, float)):
         return True
     if isinstance(v, str):

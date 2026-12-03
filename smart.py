@@ -4576,7 +4576,10 @@ def _build_army(g, sleep, loadout=1, commander1="", commander2="", troop_type=""
     commanders and troop type. Anything that fails keeps what the loadout already put in."""
     if (troop_type or "").strip().lower() == "commander":    # v522 (owner): "the commander chooses" - troops and
         troop_type = ""                                      # their number stay as the game filled them
-    g.click_rel(0.753, 0.428 + (int(loadout or 1) - 1) * 0.0394); sleep(2)   # red loadout <n>
+    if loadout is not None and str(loadout) in ("0", "0.0"):  # v525: troop queues - no red loadout, the army the game shows
+        pass
+    else:
+        g.click_rel(0.753, 0.428 + (int(loadout or 1) - 1) * 0.0394); sleep(2)   # red loadout <n>
     if not (commander1 or "").strip():
         if troop_type and g.find_image("btn_march", 0.78):
             _set_troop_type(g, sleep, troop_type, troops)
@@ -4754,18 +4757,70 @@ def recall_armies(g, sleep):
 SMART["recall_armies"] = recall_armies
 
 
+def _barb_day(add=0):
+    """Barbarians attacked today (UTC game day) by this character; add=1 counts one more."""
+    import time as _t
+    p = os.path.join(BASE, "barb_day.json")
+    d = load_json(p, {}) if os.path.isfile(p) else {}
+    day, ck = _t.strftime("%Y-%m-%d", _t.gmtime()), _char_key()
+    if d.get("day") != day:
+        d = {"day": day, "n": {}}
+    n = int((d.get("n") or {}).get(ck, 0)) + int(add)
+    if add:
+        d.setdefault("n", {})[ck] = n
+        save_json(p, d)
+    return n
+
+
 def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1, need_qin=False, dry_run=False,
                       chain=True, use_ap_items=False, max_attacks=30, wait_between=40, commander1="", commander2="",
-                      troops=100000, troop_type="archer", marches=1, extra_marches=None):
+                      troops=100000, troop_type="archer", marches=1, extra_marches=None,
+                      queues=None, per_target=1, strongest_first=False, daily_max_on=False, daily_max=100,
+                      min_ap_on=False, min_ap=500, restart_full_ap=True, radius_km=50, min_troops_pct=0):
     """Search a barbarian (max_level down to min_level), tick 'Hold position', attack with loadout <n>.
+    v525 (owner): the dashboard's troop queues. Each queue that is switched on is one army: commander /
+    supporter ('' = whoever the game puts in), troop types, an optional unit limit. per_target armies go to the
+    same barbarian. daily_max, min_ap and restart_full_ap are followed; radius_km and min_troops_pct are accepted
+    but not acted on yet (the game's own search picks the nearest barbarian).
     chain: the same army keeps hunting - after each kill it searches the next barbarian near it and attacks it,
     one after another, until action points run out (or max_attacks). use_ap_items: when AP runs out, use reserve
     AP items from the bag (never gems) and carry on."""
     import time as _t
-    if not (commander1 or "").strip():                              # TASK-07: per-task commander preset
+    qmode = isinstance(queues, list) and any(isinstance(q, dict) for q in queues)
+    if qmode:
+        on = [q for q in queues if isinstance(q, dict) and q.get("on")]
+        if not on:
+            log("  - attack_barbarians: no troop queue is switched on in the dashboard - nothing to send")
+            return True
+        if strongest_first:                                  # the biggest army opens the attack
+            on.sort(key=lambda q: -(int(q.get("limit") or 0) if q.get("limit_on") else 10 ** 9))
+        use = on[:max(1, min(5, int(per_target or 1)))]
+
+        def _q(q):
+            ty = [str(x) for x in (q.get("types") or []) if str(x) in ("infantry", "cavalry", "archer", "siege")]
+            tt = ty[0] if len(ty) == 1 else "commander"      # one type ticked -> only that type; several -> the game fills
+            return {"loadout": 0, "commander1": str(q.get("commander1") or ""), "commander2": str(q.get("commander2") or ""),
+                    "troop_type": tt, "troops": int(q.get("limit") or 0) if q.get("limit_on") else 0}
+        q0 = _q(use[0])
+        loadout, commander1, commander2, troop_type, troops = 0, q0["commander1"], q0["commander2"], q0["troop_type"], q0["troops"]
+        extra_marches, marches = [_q(q) for q in use[1:]], len(use)
+        log(f"    attack_barbarians: {len(on)} troop queue(s) on, {len(use)} army(ies) per target; first: "
+            f"{commander1 or 'any idle commander'} / {troop_type if troop_type != 'commander' else 'troops as the game fills'}"
+            + (f", limit {troops:,}" if troops else ""))
+    elif not (commander1 or "").strip():                            # TASK-07: per-task commander preset
         commander1, commander2 = _preset("barbarians")
+    if daily_max_on and _barb_day() >= int(daily_max or 0):
+        log(f"  - attack_barbarians: {_barb_day()} barbarians today - the daily limit of {int(daily_max or 0)} is reached")
+        return True
     apv = read_action_points(g, sleep, "the barbarian attack")     # v422 (owner): read before every attack task
     if apv:
+        if min_ap_on and apv[0] < int(min_ap or 0):
+            log(f"  - attack_barbarians: {apv[0]} action points - starts at {int(min_ap or 0)} (dashboard)")
+            return True
+        if BARB_STATE.get("need_full") and restart_full_ap and apv[1] and apv[0] < apv[1]:
+            log(f"  - attack_barbarians: {apv[0]}/{apv[1]} action points - starts again when they are full (dashboard)")
+            return True
+        BARB_STATE["need_full"] = False
         if apv[0] < 50 and not use_ap_items:
             log(f"  - attack_barbarians: {apv[0]} action points - an attack needs up to 50; waiting (no AP items used)")
             return True
@@ -4836,7 +4891,7 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
                     if not (use_ap_items and _ap_refill(g, sleep)):
                         log("  attack_barbarians: action points finished" +
                             ("" if use_ap_items else " (reserve AP items are off)") + " - stopping for 1 hour")
-                        BARB_STATE["stop_until"] = _t.time() + 3600
+                        BARB_STATE["stop_until"] = _t.time() + 3600; BARB_STATE["need_full"] = True
                         _barb_close(g, sleep)
                         return True
                     _card_march(g, sleep, pick)
@@ -4857,7 +4912,7 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
                 _barb_close(g, sleep)
                 break
             g.click_rel(*nt[0]); sleep(3)
-            _build_army(g, sleep, loadout, commander1, commander2, troop_type if (commander1 or "").strip() else "", troops)
+            _build_army(g, sleep, loadout, commander1, commander2, troop_type if (qmode or (commander1 or "").strip()) else "", troops)
             if need_qin and not g.find_image("qin_face", 0.72):
                 log("  ! attack_barbarians: Qin Shi Huang is not in this loadout / not in the city - attack cancelled")
                 _barb_shot(g, "ba_not_qin.png")
@@ -4876,7 +4931,7 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
             if _ap_blocked(g):
                 log("  attack_barbarians: action points finished" +
                     ("" if use_ap_items else " (reserve AP items are off)") + " - stopping for 1 hour")
-                BARB_STATE["stop_until"] = _t.time() + 3600
+                BARB_STATE["stop_until"] = _t.time() + 3600; BARB_STATE["need_full"] = True
                 recover_screen(g); sleep(1); recover_screen(g)
                 break
             army_out = True
@@ -4892,7 +4947,15 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
             stat("barb")
         except Exception:
             pass
-        log(f"  attack_barbarians: attack {kills} -> level {lvl} barbarian (red loadout {loadout}, {max(1, int(marches or 1))} march(es), hold {'on' if hold else 'off'})")
+        try:
+            n_day = _barb_day(1)
+            if daily_max_on and n_day >= int(daily_max or 0):
+                log(f"  attack_barbarians: {n_day} barbarians today - the daily limit is reached, stopping")
+                _barb_close(g, sleep)
+                break
+        except Exception:
+            pass
+        log(f"  attack_barbarians: attack {kills} -> level {lvl} barbarian ({'troop queues' if qmode else 'red loadout %s' % loadout}, {max(1, int(marches or 1))} march(es), hold {'on' if hold else 'off'})")
         if not (chain and hold) or rnd == rounds - 1:
             break
         sleep(float(wait_between) + (25 if kills == 1 else 0))     # march + battle
