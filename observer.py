@@ -255,7 +255,7 @@ def main():
                     strm = json.load(f)
         except Exception:
             strm = None
-        key = json.dumps([screen, res, panels.get("at"), (strm or {}).get("active"), (strm or {}).get("reason")], sort_keys=True, default=str)
+        key = json.dumps([screen, res, panels.get("at"), (strm or {}).get("active"), (strm or {}).get("reason"), live.get("control_seen")], sort_keys=True, default=str)
         due = (key != last_doc_key and t0 - last_up >= UP_MIN) or t0 - last_up >= UP_BEAT
         if due:
             last_up, last_doc_key = t0, key
@@ -268,6 +268,8 @@ def main():
                 doc["resources"], doc["city"] = {}, {}
             if isinstance(strm, dict):
                 doc["stream"] = strm
+            if live.get("control_seen"):
+                doc["control_seen"] = live["control_seen"]     # v515
             up.put(doc)
 
         time.sleep(max(0.5, TICK - (time.time() - t0)))

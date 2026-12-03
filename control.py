@@ -145,6 +145,8 @@ def _write_live(data=None, info=None):
         if info:
             cur.update({k: info.get(k) for k in ("state", "task") if k in info})
         cur["private_hold"] = bool(os.path.isfile(HOLD_FILE))   # v508: the observer and the stream keep quiet too
+        if info.get("control_seen"):
+            cur["control_seen"] = info["control_seen"]          # v515: the observer file carries it within seconds
         import time as _t
         cur["ts"] = _t.time()
         tmp = LIVE_FILE + ".tmp"
@@ -662,6 +664,10 @@ class Control:
 
     def write_status(self, **info):
         held = _held()                                        # v508 PRIV-01
+        try:                                                  # v515: which save of the dashboard the bot holds now -
+            info.setdefault("control_seen", str((self.data or {}).get("sent_at") or ""))   # the dashboard ticks its button
+        except Exception:
+            pass
         if RESOURCES and not held:
             info.setdefault("resources", dict(RESOURCES))
         if CITY:
