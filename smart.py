@@ -4378,9 +4378,11 @@ def _barb_search(g, sleep, lo, hi):
         txt = " ".join(_ocr_lines(img[int(0.70 * h):int(0.86 * h), int(0.05 * w):int(0.55 * w)], "barb_max.png", scale=2))
         if P and not re.search(r"max\s*l\s*v", txt, re.I):    # v529: the small line right above SEARCH, read 4x larger
             sx, sy = P["search"]
-            c2 = img[max(0, int((sy - 0.064) * h)):int((sy - 0.026) * h), max(0, int((sx - 0.11) * w)):int((sx + 0.11) * w)]
+            c2 = img[max(0, int((sy - 0.064) * h)):int((sy - 0.026) * h), max(0, int((sx - 0.17) * w)):int((sx + 0.17) * w)]
             txt = " ".join(_ocr_lines(c2, "barb_max2.png", scale=4)) or txt
         m = re.search(r"max\s*l\s*v\s*\w?\.?\s*([0-9SsZzOoIl]{1,2})\b", txt, re.I)   # v527: 'Lvi', 'Z' for 2 ...
+        if not m:                                            # v530: '... 5 Barbarians can be attacked' with a broken start
+            m = re.search(r"\b(\d{1,2})\s*(?:[A-Za-z]+\s*){0,3}be\s*attac", txt, re.I)
         if not m:
             log(f"    barbarians: the 'Max Lvl' line was not read ({txt[:60]!r})")
         raw = m.group(1).translate(str.maketrans("SsZzOoIl", "55220011")) if m else ""
