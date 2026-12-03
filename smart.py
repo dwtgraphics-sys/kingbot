@@ -5201,6 +5201,27 @@ def _cmd_tiles(img):
     return sorted(out, key=lambda t: (round(t[1] * 8), t[0]))
 
 
+def _cmd_tiles_small(img):
+    """v533 (3 Dec, a new account): the commander list as three columns of small hexagons - the owned ones on top,
+    then the line 'Not Yet Recruited'. Points for every cell above that line: [(rel_x, rel_y, box)]."""
+    h, w = img.shape[:2]
+    lim = 0.60
+    try:
+        for x1, y1, x2, y2, t in _ocr_boxes(img[int(0.10 * h):int(0.95 * h), 0:int(0.23 * w)], "cmdsmall.png", 2.0):
+            if re.search(r"not\s*yet|recruit", t, re.I):
+                lim = 0.10 + (y1 + y2) / 2 / h
+                break
+    except Exception:
+        pass
+    out, y = [], 0.198
+    while y < lim - 0.035 and len(out) < 30:
+        for x in (0.041, 0.105, 0.169):
+            bx = (int((x - 0.03) * w), int((y - 0.052) * h), int((x + 0.03) * w), int((y + 0.052) * h))
+            out.append((x, y, bx))
+        y += 0.115
+    return out
+
+
 CMD_DBG = []
 
 
@@ -5215,6 +5236,23 @@ def _cmd_read_right(g, img):
         if c and not name:
             name = c["name"]
     txt = " ".join(b[4] for b in boxes)
+    if not name:                                             # v533: the name line alone, three times larger
+        try:
+            for ln in _ocr_lines(img[int(0.243 * h):int(0.300 * h), int(0.765 * w):int(0.995 * w)], "cmdname.png", scale=3):
+                c = roster.info(ln) or roster.info(_re.sub(r"[^A-Za-z' .-]", "", ln).strip())
+                if c:
+                    name = c["name"]; break
+        except Exception:
+            pass
+    if not name:                                             # ... or any 1-4 words of what was read that are a commander
+        ws = _re.findall(r"[A-Za-z'][A-Za-z'.-]*", txt)
+        for n in (4, 3, 2, 1):
+            for i in range(0, max(0, len(ws) - n + 1)):
+                c = roster.info(" ".join(ws[i:i + n]))
+                if c and (n > 1 or len(ws[i]) >= 5):
+                    name = c["name"]; break
+            if name:
+                break
     m = _re.search(r"level\s*(\d{1,2})\s*/\s*\d{1,2}", txt, _re.I)
     if m:
         lvl = int(m.group(1))
@@ -5240,6 +5278,10 @@ def read_commanders_page(g, sleep):
     for page in range(40):
         img = g.screenshot()
         tiles = _cmd_tiles(img)
+        if page == 0 and len(tiles) < 2:                     # v533: the small 3-column list of a young account
+            small = _cmd_tiles_small(img)
+            if len(small) > len(tiles):
+                tiles = small
         if page == 0:
             try:                                             # v532: what the page looked like (a young account reads nothing)
                 cv2.imwrite(os.path.join(__import__("common").BASE, "claude_out", "cmd_full.png"), img)
