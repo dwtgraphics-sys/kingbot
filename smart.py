@@ -8006,10 +8006,13 @@ def sign_out(g, sleep, reason="dashboard"):
     hit = find(("sign out", "log out", "logout", "signout", "switch account"), img)
     if not hit:                                           # v259: the Account/Characters page has an "Account" button first
         acc = None
-        for x1, y1, x2, y2, t in _ocr_boxes(img, "signout_acc.png", 1.6):
-            if t.strip().lower() == "account" and (x1 + x2) / 2 > 0.24 * w and y1 < 0.45 * h:
-                acc = ((x1 + x2) / 2 / w, (y1 + y2) / 2 / h)
-                break
+        # v534: the page has the word "Account" twice - the section heading in the middle and the button on the
+        # left. On 3 Dec the heading was read first, the tap did nothing and the sign-out failed. The button is the
+        # one nearest to its measured place.
+        cand = [((x1 + x2) / 2 / w, (y1 + y2) / 2 / h) for x1, y1, x2, y2, t in _ocr_boxes(img, "signout_acc.png", 1.6)
+                if t.strip().lower() == "account" and 0.24 < (x1 + x2) / 2 / w < 0.50 and 0.22 < (y1 + y2) / 2 / h < 0.45]
+        if cand:
+            acc = min(cand, key=lambda p: abs(p[0] - 0.335) + abs(p[1] - 0.288))
         g.click_rel(*(acc or (0.358, 0.288))); sleep(3)   # measured 26-11 on the 946x532 window
         img = g.screenshot()
         _barb_shot(g, "signout_1b_account.png")
