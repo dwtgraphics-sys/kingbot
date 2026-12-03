@@ -317,6 +317,11 @@ def private_release(prof, log=None):
         if k not in HOLD_KEEP and k != "profile":
             CITY.pop(k, None)
     RESOURCES.clear()
+    try:                                                      # v512: the old account's rotation list is not used on the new one
+        with open(os.path.join(BASE_DIR, "rotation_off.json"), "w", encoding="utf-8") as f:
+            json.dump({"at": _t.time()}, f)
+    except Exception:
+        pass
     _hold_end()
     if log:
         log(f"  privacy: a different account signed in - the previous account's data was moved to old_account ({moved} files) and the dashboard starts clean")

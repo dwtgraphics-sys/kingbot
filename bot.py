@@ -2099,6 +2099,37 @@ def rotation_settings(settings):
         import control
         control.CITY.pop("rotation", None)
         return settings
+    # v512 PRIV-01: no character switching for an account the bot has not identified yet, and none with the
+    # PREVIOUS account's character names (3 Dec: a new account signed in and the bot first tried to switch to the
+    # old customer's characters). The rotation starts again when the owner saves new characters in the dashboard.
+    import control as _pc
+    if _pc.private_hold():
+        EFF[0] = None
+        return settings
+    _off = os.path.join(BASE, "rotation_off.json")
+    if os.path.isfile(_off):
+        _o = load_json(_off, {})
+        _names = sorted(str(x.get("name")) for x in slots)
+        if not _o.get("names"):
+            _o["names"] = _names
+            save_json(_off, _o)
+        if _o.get("names") == _names:
+            if time.time() - float(_o.get("said") or 0) > 6 * 3600:
+                _o["said"] = time.time()
+                save_json(_off, _o)
+                log("Character rotation: off - the saved characters belong to the previous account. Read the characters and set the rotation again in the dashboard.")
+                try:
+                    smart.notify("info", "تبديل الشخصيات متوقف: الشخصيات المحفوظة تخص الحساب السابق. اقرأ الشخصيات من اللوحة واضبط التبديل من جديد.")
+                except Exception:
+                    pass
+            EFF[0] = None
+            _pc.CITY.pop("rotation", None)
+            return settings
+        try:
+            os.remove(_off)
+        except Exception:
+            pass
+        log("Character rotation: new characters were saved - the rotation is on again")
     st = load_json(ROT_FILE, {})
     now = time.time()
     sn = str(rot.get("switch_now") or "")                       # GUIDE-16: "Switch now" from the dashboard
