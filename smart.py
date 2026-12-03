@@ -4256,6 +4256,35 @@ SMART["alliance_tech"] = alliance_tech
 BARB_STATE = {"stop_until": 0}
 
 
+def _barb_locked(g):
+    """The barbarian popup of a level the account may not attack yet: 'Please defeat Lvl N barbarians first.' with a
+    blue SEARCH button instead of ATTACK (3 Dec, a young account: level 5 found, level 2 required).
+    Returns (N or 0, (x, y) of that SEARCH button) or None."""
+    import cv2
+    from common import BASE
+    img = g.screenshot(); h, w = img.shape[:2]
+    boxes = _ocr_boxes(img, "barb_locked.png")
+    need, tx, ty, sp = 0, None, None, None
+    for x1, y1, x2, y2, t in boxes:
+        m = re.search(r"defeat\s*l\s*v\s*\w?\s*([0-9SsZzOoIl]{1,2})\b", t, re.I)
+        if m or re.search(r"please\s*defeat|barbarians\s*first", t, re.I):
+            tx, ty = (x1 + x2) / 2 / w, (y1 + y2) / 2 / h
+            if m:
+                raw = m.group(1).translate(str.maketrans("SsZzOoIl", "55220011"))
+                need = int(raw) if raw.isdigit() and 1 <= int(raw) <= 55 else 0
+        if re.fullmatch(r"\s*search\s*", t, re.I) and (y1 + y2) / 2 / h > 0.3 and (x1 + x2) / 2 / w > 0.25:
+            sp = ((x1 + x2) / 2 / w, (y1 + y2) / 2 / h)
+    if tx is None:
+        return None
+    if sp is None or not (0 < sp[1] - ty < 0.12):
+        sp = (tx, ty + 0.05)                                 # the button sits right under the sentence
+    try:
+        cv2.imwrite(os.path.join(BASE, "claude_out", "ba_locked.png"), img)
+    except Exception:
+        pass
+    return need, sp
+
+
 def _barb_find_attack(g):
     import cv2
     from common import BASE
@@ -4361,6 +4390,27 @@ def _barb_search(g, sleep, lo, hi):
         pos = _barb_find_attack(g)
         if pos:
             return pos, lvl
+        try:                                                 # v526: "Please defeat Lvl N barbarians first" + SEARCH
+            lk = _barb_locked(g)
+            if lk:
+                need, sp = lk
+                log(f"    barbarians: level {lvl} is not open on this account yet - the game asks for level "
+                    f"{need or '?'} first; searching that one" + (f" (below the dashboard's {lo}-{hi}: it is the only way to open them)" if need and need < int(lo) else ""))
+                g.click_rel(*sp); sleep(3.5)
+                pos = _barb_find_attack(g)
+                if pos:
+                    return pos, int(need or lvl)
+                lk2 = _barb_locked(g)
+                if lk2:                                      # still locked: one more step down the chain
+                    g.click_rel(*lk2[1]); sleep(3.5)
+                    pos = _barb_find_attack(g)
+                    if pos:
+                        return pos, int(lk2[0] or need or lvl)
+                log("  ! barbarians: the game's own SEARCH did not bring an attackable barbarian")
+                recover_screen(g)
+                return None, lvl
+        except Exception as e:
+            log(f"    (locked-level check failed: {e!r})")
         if lvl <= int(lo) or not g.find_image("btn_back", 0.8):
             return None, lvl
         log(f"    no level {lvl} barbarian came up, trying {lvl - 1}")

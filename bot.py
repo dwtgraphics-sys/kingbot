@@ -1663,7 +1663,10 @@ def _do_action(g, req):
             params = req.get("params") if isinstance(req.get("params"), dict) else {}
             ok_args = set(inspect.signature(fn).parameters)
             kw = {k: v for k, v in params.items() if k in ok_args}
-            log(f"  run_task: {routine} once now {kw}")
+            if not kw:                                           # v526: "test now" plays the task as it is set in the dashboard
+                tk = next((x for x in ((ctl.data or {}).get("tasks") or []) if x.get("routine") == routine), None) or {}
+                kw = {k: v for k, v in tk.items() if k in ok_args and k not in ("g", "sleep")}
+            log(f"  run_task: {routine} once now ({len(kw)} option(s) from the dashboard)")
             _daycheck(routine, fn(g, sleep, **kw))
         elif do == "recall_armies":                              # v387: dashboard - armies camped on the map go home
             smart.recall_armies(g, sleep)
