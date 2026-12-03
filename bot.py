@@ -2832,7 +2832,8 @@ def main():
     START_VER[0] = start_ver
     log("Kingbot started. Hold F12 or move the mouse to a screen corner to stop.")
     try:
-        ctl.account_brain_migrate(log)                        # v517: a previous account's brain files are put away once
+        import control as _cm
+        _cm.account_brain_migrate(log)                        # v517: a previous account's brain files are put away once
     except Exception as e:
         log(f"  ! account brain: {e!r}")
     try:                                                       # v390: not a background job any more

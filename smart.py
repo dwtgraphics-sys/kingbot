@@ -2314,8 +2314,8 @@ def build_new(g, sleep, max_builds=3):
     import control, cv2
     from common import hotkey_open
     ch = city_hall_level()
-    if not ch or ch < 3:
-        log(f"  - build_new: City Hall level {ch or 'not read'} - new buildings are built from level 3")
+    if not ch or ch < 2:
+        log(f"  - build_new: City Hall level {ch or 'not read'} - new buildings are built from level 2")
         return True
     if not _city_reset(g, sleep):
         log("  ! build_new: the city view did not open")
