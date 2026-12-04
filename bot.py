@@ -357,7 +357,8 @@ def recall_watch():
     d = cur_data()
     t = next((x for x in d.get("tasks", []) if x.get("routine") == "auto_recall" and x.get("enabled")), None)
     if t is None:                                            # v540: "If being attacked, return and wait" of Gather Resources
-        gt = next((x for x in d.get("tasks", []) if x.get("routine") == "gather" and x.get("enabled")), None)
+        gt = next((x for x in d.get("tasks", []) if x.get("routine") in ("gather", "gather_gems") and x.get("enabled")
+                   and x.get("attack_return_on") and isinstance(x.get("queues"), list)), None)   # v564: gems too
         if gt and gt.get("attack_return_on") and isinstance(gt.get("queues"), list):
             t = {"recall_on_threat": True, "cooldown_minutes": gt.get("attack_wait_min", 30)}
     if not t:
@@ -1367,7 +1368,7 @@ BADGE_RUN = {}
 
 
 RUN_TASK_OK = ("read_city_hall", "build_new", "rally_fort", "attack_barbarians", "chain_barbarians", "gather", "tavern", "merchant", "alliance_help", "collect_city",
-               "vip_chests", "train_troops", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center", "research", "daily_objectives", "events", "read_commanders")
+               "vip_chests", "train_troops", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center", "research", "daily_objectives", "events", "read_commanders", "gather_gems")
 NO_GAME_ACTIONS = ("conduct_resume", "purge_characters", "install_obs", "update_now")
 
 

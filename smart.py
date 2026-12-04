@@ -712,6 +712,35 @@ def _find_gem_icons(g, threshold=0.72):
     return hits
 
 
+def _send_army_queue(g, sleep, q):
+    """v564: like _send_army, with the queue's commanders, troop type and a random number of soldiers between its
+    two values (the number needs exactly one troop type ticked)."""
+    import random
+    if not _click_tpl(g, "btn_gather", sleep, wait=3):
+        return "fail"
+    if not _click_tpl(g, "btn_new_troop", sleep, wait=3):
+        press_key("esc"); sleep(1)
+        return "busy"
+    try:
+        ty = [str(x) for x in (q.get("types") or []) if str(x) in ("infantry", "cavalry", "archer", "siege")]
+        lo, hi = int(q.get("count_min") or 0), int(q.get("count_max") or 0)
+        n = random.randint(min(lo, hi), max(lo, hi)) if max(lo, hi) > 0 else 0
+        c1, c2 = str(q.get("commander1") or ""), str(q.get("commander2") or "")
+        if c1 or len(ty) == 1:
+            _build_army(g, sleep, 0, c1, c2, ty[0] if len(ty) == 1 else "", n if len(ty) == 1 else 0)
+            if n and len(ty) == 1:
+                log(f"    gather_gems: this trip - {n:,} {ty[0]}")
+    except Exception as e:
+        log(f"    (gather_gems: the queue's army was not set: {e!r})")
+    if not g.find_image("btn_march", 0.78):
+        recover_screen(g)
+        return "fail"
+    if not _click_tpl(g, "btn_march", sleep, wait=3) or g.find_image("btn_march", 0.78):
+        press_key("esc"); sleep(1)
+        return "fail"
+    return "sent"
+
+
 def _send_army(g, sleep):
     """After a resource popup is open: GATHER > New Troop > MARCH. Returns 'sent', 'busy' or 'fail'."""
     if not _click_tpl(g, "btn_gather", sleep, wait=3):
@@ -884,7 +913,9 @@ def gem_asleep(mode):
 def gather_gems(g, sleep, max_armies=4, day_limit=1200, max_level=0, search_radius=2, avoid_combat_zones=True,
                 quiet_hours_only=False, quiet_hours=(22, 6), commander_preset=0,
                 gem_scheduler=True, run_max_hours=4, rest_min_hours=1, start_offset_max_min=15, day_cap_hours=18,
-                gem_mode=""):
+                gem_mode="", queues=None, radius_km=60, attack_return_on=False, attack_wait_min=5, count_on=False,
+                turn_on=False, turn_min=100, turn_max=200, day_on=False, day_min=1000, day_max=1200,
+                zone_on=False, zone_km=100, use_boost=False, hold_outside=False, steal=False, stop_hospital_full=False):
     """Look for gem deposits around the city (zoomed-out map) and send free armies to them.
     v115: stops once today's gems reach day_limit (0 = no limit).
     TASK-01 (Smart Gem Farming): max_level (2 = only level 1-2 deposits, 0 = any), search_radius 1-3 (how far the
@@ -892,11 +923,50 @@ def gather_gems(g, sleep, max_armies=4, day_limit=1200, max_level=0, search_radi
     quiet_hours_only + quiet_hours (UTC range), random pauses between sends. commander_preset is kept for the
     task-presets feature (TASK-07): the march uses the game's default troop until then."""
     import random
+    # v564 (owner, 4 Dec): troop queues. Every queue that is on is one army with its own commanders, troop type and
+    # number of soldiers (a random number between the two values each trip). The gems wanted per turn and per day
+    # are a random number between two values too. No modes / night rest / gem scheduler in this way of working.
+    # Not followed yet: troop tier, gathering zone, Enhanced Gathering boost, gem to gem, stealing, the hospital.
+    qlist, turn_target, run_est = None, 0, 0
+    if isinstance(queues, list):
+        qlist = [q for q in queues if isinstance(q, dict) and q.get("on")]
+        if not qlist:
+            log("  gather_gems: no troop queue is switched on in the dashboard - nothing sent")
+            return True
+        max_armies, max_level, quiet_hours_only, gem_scheduler = len(qlist), 0, False, False
+        try:
+            search_radius = 1 if int(radius_km or 60) <= 30 else 2 if int(radius_km or 60) <= 60 else 3
+        except Exception:
+            search_radius = 2
+        day_limit = 0
+        if count_on and day_on:
+            dd = _gem_day()
+            if not dd.get("target") or not (int(day_min) <= int(dd["target"]) <= int(day_max)):
+                import json as _j
+                dd["target"] = random.randint(int(min(day_min, day_max)), int(max(day_min, day_max)))
+                try:
+                    _j.dump(dd, open(os.path.join(BASE, "gems_day.json"), "w"))
+                except Exception:
+                    pass
+            day_limit = int(dd["target"])
+        if count_on and turn_on:
+            turn_target = random.randint(int(min(turn_min, turn_max)), int(max(turn_min, turn_max)))
+        if attack_return_on:
+            try:
+                left = max(1, int(attack_wait_min or 5)) * 60 - (time.time() - RECALL_STATE["done"])
+                if RECALL_STATE["done"] and left > 0:
+                    log(f"  gather_gems: the armies came home from an attack - waiting {int(left // 60) + 1} more minute(s)")
+                    return True
+            except Exception:
+                pass
+        log(f"    gather_gems: {len(qlist)} troop queue(s) on, search radius {radius_km} km"
+            + (f", today's goal {day_limit:,} gems" if day_limit else "") + (f", this turn {turn_target:,} gems" if turn_target else ""))
     mode = gem_mode if gem_mode in GEM_MODES else "intensive"    # v420: no mode chosen yet = intensive (the old 1200)
     m = GEM_MODES[mode]
-    day_limit, run_max_hours, rest_min_hours, day_cap_hours = m["day_limit"], m["run_max_hours"], m["rest_min_hours"], m["day_cap_hours"]
-    start_offset_max_min, gem_scheduler = m["offset"], True
-    asleep, wake = gem_asleep(mode)
+    if qlist is None:
+        day_limit, run_max_hours, rest_min_hours, day_cap_hours = m["day_limit"], m["run_max_hours"], m["rest_min_hours"], m["day_cap_hours"]
+        start_offset_max_min, gem_scheduler = m["offset"], True
+    asleep, wake = gem_asleep(mode) if qlist is None else (False, "")
     if asleep:
         log(f"  - gather_gems: mode '{mode}' - night rest until about {wake} (server time)")
         return True
@@ -965,16 +1035,23 @@ def gather_gems(g, sleep, max_armies=4, day_limit=1200, max_level=0, search_radi
                     log(f"  - gather_gems: level {lv} deposit skipped (only level 1-{max_level})")
                     press_key("esc"); sleep(1)
                     r = "skip"
+                elif qlist:
+                    r = _send_army_queue(g, sleep, qlist[min(sent, len(qlist) - 1)])
                 else:
                     r = _send_army(g, sleep)
                 if r == "sent":
                     sent += 1
+                    run_est += GEM_PER_LEVEL.get(int(lv), 10 * int(lv))
                     d = _gem_day(sent_level=lv)
                     try:
                         stat("gem_mines")                    # UX-04: 'gem mines gathered' card
                     except Exception:
                         pass
-                    log(f"  gather_gems: army sent to a level {lv} gem deposit (today: {d['sends']} sends ≈ {d['est']} gems)")
+                    log(f"  gather_gems: army sent to a level {lv} gem deposit" + (f" (troop queue {next((i for i, x in enumerate(queues) if x is qlist[sent - 1]), 0) + 1})" if qlist else "")
+                        + f" (today: {d['sends']} sends ≈ {d['est']} gems)")
+                    if turn_target and run_est >= turn_target:
+                        log(f"  gather_gems: this turn's goal of {turn_target:,} gems is covered (≈ {run_est:,}) - stopping")
+                        break
                 elif r == "busy":
                     break
                 elif r == "skip":
