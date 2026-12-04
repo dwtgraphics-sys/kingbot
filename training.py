@@ -670,6 +670,8 @@ def fill_resources(g, sleep, need, max_items=40):
             if not _blue_use(g, img, pick["y"]):              # checked again right before the press
                 continue
             g.click_rel(qm.rel(g, 162, 0)[0], pick["y"]); sleep(1.5)
+            if not used:
+                _shot(g, f"train_res_{nm}_after.png")
             used[pick["amount"]] = used.get(pick["amount"], 0) + 1
             left -= pick["amount"]
         got = sum(a * c for a, c in used.items())
