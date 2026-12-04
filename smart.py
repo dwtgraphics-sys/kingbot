@@ -496,7 +496,30 @@ def _smart_ratios():
     return {"food": 28, "wood": 28, "stone": 22, "gold": 22}
 
 
-def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, target_ratios=None, smart_gather=False, send_marches=0):
+def _gather_level_search(g, sleep, kind, want):
+    """v540: the resource search panel is open on <kind>. Search from the richest level down: first the levels at or
+    above <want>, then - when none of those is near - the best lower one. True when a deposit popup (GATHER) is up.
+    None when the panel's buttons were not found (the caller then presses SEARCH as before)."""
+    P = _search_panel(g)
+    if not P:
+        return None
+    for _ in range(12):
+        g._click_absolute(*P["plus"]); sleep(0.08)           # to the top level
+    for step in range(10):
+        g.click_rel(*P["search"]); sleep(3.5)
+        if g.find_image("btn_gather", 0.78):
+            if step:
+                log(f"    gather: {kind} deposit found {step} level(s) below the richest")
+            return True
+        if not _search_panel(g):                             # the panel closed without a deposit popup
+            return False
+        g._click_absolute(*P["minus"]); sleep(0.3)
+    return False
+
+
+def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, target_ratios=None, smart_gather=False, send_marches=0,
+           queues=None, attack_return_on=False, attack_wait_min=30, radius_km=50, use_boost=False, own_territory=False,
+           stop_hospital_full=False):
     """Map > search (F) > resource type > SEARCH > GATHER > New Troop > MARCH, for each free march slot.
     Resource types rotate food > wood > stone > gold.
     v136: reserve = march slots kept free (e.g. 1 for a barbarian fort rally).
@@ -506,7 +529,25 @@ def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, t
         balanced_mode, target_ratios = True, _smart_ratios()
         log("    smart gathering: the resource the city is shortest of goes first (" +
             ", ".join(f"{k} {v}%" for k, v in target_ratios.items()) + ")")
-    plan = _balanced_kinds(kinds, target_ratios, max_armies) if balanced_mode else None
+    # v540 (owner, 4 Dec): troop queues. Every queue that is on is one gathering army with its own commanders,
+    # resources and lowest deposit level. Not followed yet: the alliance resource centre, the search radius, the
+    # Enhanced Gathering boost, other alliances' territory, the hospital.
+    qlist = None
+    if isinstance(queues, list):
+        qlist = [q for q in queues if isinstance(q, dict) and q.get("on")]
+        if not qlist:
+            log("  gather: no troop queue is switched on in the dashboard - nothing sent")
+            return True
+        send_marches, reserve, max_armies = len(qlist), 0, len(qlist)
+        if attack_return_on:
+            try:
+                left = max(1, int(attack_wait_min or 30)) * 60 - (time.time() - RECALL_STATE["done"])
+                if RECALL_STATE["done"] and left > 0:
+                    log(f"  gather: the armies came home from an attack - waiting {int(left // 60) + 1} more minute(s) before going out")
+                    return True
+            except Exception:
+                pass
+    plan = _balanced_kinds(kinds, target_ratios, max_armies) if (balanced_mode and not qlist) else None
     try:
         reserve = max(0, min(4, int(reserve or 0)))
     except Exception:
@@ -538,7 +579,18 @@ def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, t
                     break
         except Exception:
             pass
-        kind = plan.pop(0) if plan else _next_kind(kinds)
+        q = None
+        if qlist:
+            try:
+                qi = min(len(qlist) - 1, max(0, int(_marches_out(g)[0])))
+            except Exception:
+                qi = min(len(qlist) - 1, sent)
+            q = qlist[qi]
+            qk = [k for k in (q.get("resources") or []) if k in GATHER_KINDS] or list(GATHER_KINDS)
+            bk = _balanced_kinds(qk, target_ratios, 1) if balanced_mode else None
+            kind = bk[0] if bk else _next_kind(qk)
+        else:
+            kind = plan.pop(0) if plan else _next_kind(kinds)
         t_search = time.time()
         press_key("f"); sleep(3)
         ok_panel = _open_search_and_pick(g, sleep, "icon_" + kind)
@@ -566,7 +618,15 @@ def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, t
             log("  ! gather: search panel did not open")
             press_key("esc"); sleep(1)
             break
-        if not _click_tpl(g, "btn_search", sleep, wait=4):
+        lv_done = None
+        try:
+            want = int((q or {}).get("level") or 1)
+            if q and want > 1:                               # deposit level: the richest first, <want> as the wish
+                lv_done = _gather_level_search(g, sleep, kind, want)
+                t_search = time.time()
+        except Exception as e:
+            log(f"    (gather: the deposit level was not set: {e!r})")
+        if lv_done is None and not _click_tpl(g, "btn_search", sleep, wait=4):
             log("  ! gather: SEARCH button not found")
             press_key("esc"); sleep(1)
             break
@@ -583,7 +643,14 @@ def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, t
             log("  gather: all march slots are busy")
             press_key("esc"); sleep(1)
             break
-        if _preset("gathering_" + kind)[0] and not _apply_preset(g, sleep, "gathering_" + kind) \
+        if q and str(q.get("commander1") or "").strip():     # v540: this queue's commanders
+            try:
+                _build_army(g, sleep, 0, str(q.get("commander1") or ""), str(q.get("commander2") or ""), "", 0)
+            except Exception as e:
+                log(f"    (gather: the queue's commanders were not set: {e!r})")
+            if not g.find_image("btn_march", 0.78):
+                break
+        elif _preset("gathering_" + kind)[0] and not _apply_preset(g, sleep, "gathering_" + kind) \
                 and not g.find_image("btn_march", 0.78):
             break                                                     # TASK-07: screen was reset
         if not _click_tpl(g, "btn_march", sleep, wait=3):
@@ -595,7 +662,7 @@ def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, t
             press_key("esc"); sleep(1)
             break
         sent += 1
-        log(f"  gather: army sent to {kind}")
+        log(f"  gather: army sent to {kind}" + (f" (troop queue {queues.index(q) + 1})" if q else ""))
     if _on_map(g):
         press_key("space"); sleep(4)      # back to the city
     log(f"  gather: {sent} armies sent")

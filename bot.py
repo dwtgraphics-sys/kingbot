@@ -356,6 +356,10 @@ def recall_watch():
     RECALL_WATCH[0] = time.time()
     d = cur_data()
     t = next((x for x in d.get("tasks", []) if x.get("routine") == "auto_recall" and x.get("enabled")), None)
+    if t is None:                                            # v540: "If being attacked, return and wait" of Gather Resources
+        gt = next((x for x in d.get("tasks", []) if x.get("routine") == "gather" and x.get("enabled")), None)
+        if gt and gt.get("attack_return_on") and isinstance(gt.get("queues"), list):
+            t = {"recall_on_threat": True, "cooldown_minutes": gt.get("attack_wait_min", 30)}
     if not t:
         return
     try:
