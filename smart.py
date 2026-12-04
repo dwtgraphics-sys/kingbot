@@ -5711,8 +5711,8 @@ def _cmd_fast(g, sleep):
         # is the not-recruited ones (a third of the screens, and most of the taps, were spent there)
         if page >= 2 and not any((not c["summon"]) and c["level"] for c in cells) and own_here == 0:
             barren += 1
-            if barren >= 2:
-                break
+            if barren >= 5:                                  # v563: two was too early - recruited low-level commanders
+                break                                        # come again after two screens of not-recruited ones (63 -> 55)
         else:
             barren = 0
         want = 3.5 * 0.1329                                  # v562: 3.5 rows - the list moved up to 4.4 rows and
