@@ -5715,14 +5715,12 @@ def _cmd_fast(g, sleep):
                 break
         else:
             barren = 0
-        want = 4 * 0.1329
-        _pull(want * gain[0])
+        want = 3.5 * 0.1329                                  # v562: 3.5 rows - the list moved up to 4.4 rows and
+        _pull(want)                                          # commanders between two screens were missed (63 -> 57)
         mid = g.screenshot()
         got = _moved(img, mid)
-        if got > 0.05:
-            gain[0] = max(1.0, min(2.5, 0.5 * gain[0] + 0.5 * (want * gain[0] / got)))
-            if want - got > 0.10:                            # still short: the rest, at the measured rate
-                _pull((want - got) * (want * gain[0] / got) / want)
+        if 0.05 < got < want - 0.15:                         # clearly short: the rest
+            _pull(want - got)
         moved.append(round(got, 2))
     if why:
         log("    commanders (fast) taps: " + " ; ".join(why)[:1800])
