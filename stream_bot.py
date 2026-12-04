@@ -398,7 +398,43 @@ def start_sender():
                      creationflags=DETACH)
     log("Chrome sender started (minimized)")
     time.sleep(6)
+    keep_sender_behind()
+    time.sleep(4)
+    keep_sender_behind()
     return True
+
+
+def keep_sender_behind():
+    """v542: Chrome ignores --start-minimized when it opens a new window and the sender page came up in front of
+    the game. On 3 Dec (incident 1875eb4067) the bot's governor-profile tap landed while the sender covered the
+    game. Every visible VDO.Ninja window is minimized without being activated; nothing else is touched."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        found = []
+        Enum = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+        def cb(h, _):
+            if not u.IsWindowVisible(h) or u.IsIconic(h):
+                return True
+            n = u.GetWindowTextLengthW(h)
+            if n:
+                t = ctypes.create_unicode_buffer(n + 1)
+                u.GetWindowTextW(h, t, n + 1)
+                c = ctypes.create_unicode_buffer(64)
+                u.GetClassNameW(h, c, 64)
+                if c.value == "Chrome_WidgetWin_1" and "vdo.ninja" in t.value.lower():
+                    found.append(h)
+            return True
+
+        u.EnumWindows(Enum(cb), 0)
+        for h in found:
+            u.ShowWindow(h, 7)                              # SW_SHOWMINNOACTIVE: minimized, focus untouched
+        if found:
+            log(f"sender window{'s' if len(found) > 1 else ''} moved behind the game ({len(found)})")
+    except Exception:
+        pass
 
 
 def _run(args, timeout=45):
