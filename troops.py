@@ -128,10 +128,11 @@ def _fuzzy_names(rb, have, roster):
     import difflib
     keys = {}
     for cn in roster:
-        k = re.sub(r"[^a-z]", "", cn.lower())
+        k = __import__("roster").fold(cn)
         if len(k) > 4:
             keys.setdefault(k, cn)
-    got, hk = [], {re.sub(r"[^a-z]", "", n.lower()) for n in have}
+    import roster
+    got, hk = [], {roster.fold(n) for n in have}
     for b in sorted(rb, key=lambda b: b[0]):
         t = b[4]
         if XY.search(t.replace(" ", "")) or re.search(r"units?|\d{2}:\d{2}", t, re.I):
@@ -139,7 +140,7 @@ def _fuzzy_names(rb, have, roster):
         words = [w for w in re.split(r"[\s/|,]+", t) if w]
         for i in range(len(words)):
             for j in range(i + 1, min(len(words), i + 3) + 1):
-                q = re.sub(r"[^a-z]", "", "".join(words[i:j]).lower().replace("0", "o").replace("1", "l"))
+                q = roster.fold("".join(words[i:j]).lower().replace("0", "o").replace("1", "l"))
                 if len(q) < 5:
                     continue
                 best, br = None, 0.0
@@ -151,7 +152,7 @@ def _fuzzy_names(rb, have, roster):
                         best, br = cn, r
                 if best and br >= 0.84 and best not in have and all(best != g[0] for g in got):
                     got.append((best, (b[0], i)))
-                    hk.add(re.sub(r"[^a-z]", "", best.lower()))
+                    hk.add(roster.fold(best))
     return got
 
 
@@ -272,11 +273,12 @@ def _rows(img, top_y):
             a["units"] = a["troops"] = units
         low = flat.lower()
         names, _pos = [], {}
+        import roster
         for b in sorted(rb, key=lambda b: b[0]):     # v436: both names stand on one line - the left one is the primary
-            bl = b[4].lower().replace(" ", "")
-            for cn in smart.COMMANDER_NAMES:
-                k = cn.lower().replace(" ", "")
-                if len(k) > 3 and k in bl and cn not in names and not any(cn != o and k in o.lower().replace(" ", "") for o in names):
+            bl = roster.fold(b[4])                   # v543: "Æthelflæd" is read with its ligatures - folded to
+            for cn in smart.COMMANDER_NAMES:          # "aethelflaed" like the roster name (4 Dec: only Sun Tzu was kept)
+                k = roster.fold(cn)
+                if len(k) > 3 and k in bl and cn not in names and not any(cn != o and k in roster.fold(o) for o in names):
                     names.append(cn)
                     _pos[cn] = (b[0], bl.find(k))
         if len(names) < 2:                           # v447: a name with one or two letters read wrong is matched loosely
