@@ -156,6 +156,35 @@ def _fuzzy_names(rb, have, roster):
     return got
 
 
+def _xy_ocr(img, ba):
+    """v566: 4 Dec, vps-04-c001: 'X:601 Y:589' sits in small white letters on the army's light green tile; the
+    digit reader and the row OCR both missed it, so every army showed no place. The strip is contrast-stretched
+    (whitest channel), made dark-on-white and read by the OCR alone. (x, y) or None."""
+    try:
+        import cv2
+        import numpy as np
+        import smart
+        h, w = img.shape[:2]
+        crop = img[int(ba + 0.030 * h):int(ba + 0.058 * h), int(0.255 * w):int(0.335 * w)]
+        if crop.size == 0:
+            return None
+        mn = crop.min(axis=2).astype(np.float32)
+        lo, hi = np.percentile(mn, 70), np.percentile(mn, 99.5)    # the tile behind the text is light: drop 70 %
+        if hi - lo < 25:
+            return None
+        g = np.clip((mn - lo) / (hi - lo) * 255, 0, 255).astype(np.uint8)
+        g = 255 - cv2.resize(g, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+        g = cv2.copyMakeBorder(g, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
+        t = "".join(b[4] for b in smart._ocr_boxes(cv2.merge([g, g, g]), "troops_xy.png", scale=2.0))
+        t = t.replace(" ", "").translate(str.maketrans({"O": "0", "o": "0", "l": "1", "I": "1", "|": "1"}))
+        nums = re.findall(r"\d{1,4}", t)
+        if len(nums) == 2 and all(0 <= int(n) <= 1300 for n in nums):
+            return int(nums[0]), int(nums[1])
+    except Exception:
+        pass
+    return None
+
+
 def _rows(img, top_y):
     """Parse the visible rows of the popup."""
     import cv2
@@ -214,6 +243,8 @@ def _rows(img, top_y):
                 ba = (lo + hi) / 2 - 0.001 * h if by_btn else next((y for y in btn_rows if lo <= y < hi), None)
                 if ba is not None:
                     xy = bar_digits.read_xy_any(img[int(ba + 0.026 * h):int(ba + 0.060 * h), int(0.25 * w):int(0.34 * w)])
+                    if not xy and "coords" not in a:
+                        xy = _xy_ocr(img, ba)
                     if xy:
                         a["x"], a["y"] = xy
                         a["coords"] = {"x": xy[0], "y": xy[1]}
