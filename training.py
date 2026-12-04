@@ -389,12 +389,60 @@ def _speed_unit(g, sleep, unit, universal, test_one_universal=False):
 SPEED_USED = []
 
 
+def _center_bubbles(img):
+    """The finished-troops bubble over the building the camera has just centred on. Tier-5 troops wait in a white
+    bubble with an ORANGE portrait that smart.troop_bubbles does not know - looked for near the centre only."""
+    import cv2
+    import smart
+    H, W = img.shape[:2]
+    out = [(x, y) for x, y in smart.troop_bubbles(img) if abs(x - 0.5) < 0.14 and abs(y - 0.43) < 0.17]
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    whb = cv2.inRange(hsv, (0, 0, 205), (180, 45, 255))
+    orange = cv2.inRange(hsv, (6, 120, 140), (20, 255, 255))
+    n, _lab, st, _ce = cv2.connectedComponentsWithStats(whb, connectivity=8)
+    for i in range(1, n):
+        x, y, w, h, a = [int(v) for v in st[i]]
+        if not (0.027 * W <= w <= 0.039 * W and 0.78 <= h / w <= 1.05):
+            continue
+        cx, cy = (x + w / 2) / W, (y + h / 2) / H
+        if abs(cx - 0.5) >= 0.14 or abs(cy - 0.43) >= 0.17:
+            continue
+        wf = a / float(w * h)
+        of = orange[y:y + h, x:x + w].sum() / 255.0 / (w * h)
+        if 0.20 <= wf <= 0.46 and of >= 0.17:
+            out.append((cx, cy - 0.012))
+    return sorted(out, key=lambda p: abs(p[0] - 0.5) + abs(p[1] - 0.43))
+
+
+def _collect_done(g, sleep, unit):
+    """A 'Completed' troop row: its tap only moves the camera to the building - the troops wait in the bubble."""
+    import smart
+    got = False
+    if qm.tap_row(g, sleep, "train", match=lambda r: qm.unit_of(r["name"]) == unit):
+        sleep(3.0)
+        spots = _center_bubbles(g.screenshot())
+        if spots:
+            g.click_rel(*spots[0]); sleep(2.5)
+            got = True
+            log(f"    train: {unit}: finished troops collected from the bubble over the building")
+        else:
+            _shot(g, f"train_nobubble_{unit}.png")
+            log(f"    ! train: {unit} is 'Completed' but its bubble was not seen")
+    smart.recover_screen(g)
+    return got
+
+
+DONE_NOW = {}
+
+
 def _is_free(g, sleep, unit):
     """The Queue Overview says this troop row is idle / completed (read again, never guessed)."""
     import smart
     smart.recover_screen(g)
     q = qm.scan(g, sleep, force=True, sections=("train",))
     r = next((x for x in (q or {}).get("train") or [] if x.get("unit") == unit), None)
+    if r and r["state"] == "done":
+        DONE_NOW[unit] = True
     return bool(r and r["state"] in ("idle", "done"))
 
 
@@ -447,7 +495,7 @@ def _train_one(g, sleep, unit, mode, tier, units, upgrade, use_res_items):
         log(f"    ! train: {unit}: the game asked for gems - answered NO")
         qm.close_window(g, sleep)
         return "no_res", "the game asked for gems (answered NO)"
-    if "training" in qm.window_title(g):
+    if any(w_ in qm.window_title(g) for w_ in ("training", "upgrade")):
         _shot(g, f"train_still_{unit}.png")
         qm.close_window(g, sleep)
         return "no_res", "the window stayed open after TRAIN"
@@ -565,6 +613,8 @@ def run(g, sleep, mode="default",
             notes.append(f"finished the running batch with {sum(sp['used'].values())} speedup(s)")
             sleep(2.0)
         qm.collect_trained(g, sleep)
+        if r["state"] == "done" or DONE_NOW.pop(unit, False):
+            _collect_done(g, sleep, unit)
         res, text = _train_one(g, sleep, unit, mode, tier, units, upgrade, use_res_items)
         smart.recover_screen(g)
         if res == "no_res":
@@ -587,6 +637,8 @@ def run(g, sleep, mode="default",
                 notes.append(f"{sum(sp['used'].values())} speedup(s), " + ("finished" if free else "not finished"))
                 if free:
                     qm.collect_trained(g, sleep)
+                    if DONE_NOW.pop(unit, False):
+                        _collect_done(g, sleep, unit)
         report[unit] = "; ".join(notes)
     try:
         qm.reset_timers()
