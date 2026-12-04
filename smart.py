@@ -662,7 +662,7 @@ def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, t
             press_key("esc"); sleep(1)
             break
         sent += 1
-        log(f"  gather: army sent to {kind}" + (f" (troop queue {queues.index(q) + 1})" if q else ""))
+        log(f"  gather: army sent to {kind}" + (f" (troop queue {next((i for i, x in enumerate(queues) if x is q), 0) + 1})" if q else ""))
     if _on_map(g):
         press_key("space"); sleep(4)      # back to the city
     log(f"  gather: {sent} armies sent")
@@ -3953,7 +3953,7 @@ def join_rally(g, sleep, max_troops=600000, max_armies=2, quiet=False, min_ap_re
             stat("rally_join")
         except Exception:
             pass
-        log(f"  join_rally: joined a rally" + (f" with troop queue {queues.index(q) + 1}" if q else " on a barbarian fort") + f" (it had {amount:,} troops)")
+        log(f"  join_rally: joined a rally" + (f" with troop queue {next((i for i, x in enumerate(queues) if x is q), 0) + 1}" if q else " on a barbarian fort") + f" (it had {amount:,} troops)")
         recover_screen(g)
         if _queue_full(g):
             break
@@ -5193,6 +5193,19 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
             if hp:
                 g.click_rel(*hp[0]); sleep(0.8)
             pos = _barb_find_attack(g) or pos
+        else:                                                # v549 (owner, 4 Dec): hold switched off in the dashboard ->
+            try:                                             # the game's ticked "Hold position after attack" is unticked
+                import cv2
+                im = g.screenshot(); H_, W_ = im.shape[:2]
+                cx, cy = int((pos[0] - 0.055) * W_), int((pos[1] + 0.057) * H_)
+                box = im[max(0, cy - int(0.016 * H_)):cy + int(0.016 * H_), max(0, cx - int(0.010 * W_)):cx + int(0.010 * W_)]
+                gr = cv2.inRange(cv2.cvtColor(box, cv2.COLOR_BGR2HSV), (45, 120, 110), (75, 255, 255))
+                if box.size and float(gr.mean()) / 255.0 > 0.18:
+                    log("    barbarians: 'Hold position after attack' was ticked - unticking it (hold is off in the dashboard)")
+                    g.click_rel(pos[0] - 0.055, pos[1] + 0.057); sleep(0.8)
+                    pos = _barb_find_attack(g) or pos
+            except Exception as e:
+                log(f"    (hold box not checked: {e!r})")
         g.click_rel(*pos); sleep(3)                              # ATTACK
         _barb_shot(g, "ba_troops%d.png" % min(rnd, 2))
         if dry_run:
