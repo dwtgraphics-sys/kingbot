@@ -5176,6 +5176,18 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
         if not pos:
             log(f"  ! attack_barbarians: no barbarian level {lo}-{hi} found near")
             break
+        try:                                                 # v548 (4 Dec, ArchLord): on a map whose weakest barbarians
+            if int(lvl) > int(hi):                           # are level 26+ the search gave level 31 for "1-15" - attacked
+                log(f"  ! attack_barbarians: the search gave a level {lvl} barbarian, above the dashboard's {lo}-{hi} - "
+                    "not attacked (this map has no weaker ones: raise the levels in the dashboard)")
+                try:
+                    notify("info", f"مهاجمة البرابرة: أضعف البرابرة حولك مستوى {lvl} وهو أعلى من الحد المحدد ({lo}-{hi}). ارفع مستوى البرابرة من اللوحة ليهاجم البوت.")
+                except Exception:
+                    pass
+                _barb_close(g, sleep)
+                break
+        except (TypeError, ValueError):
+            pass
         if hold:
             hp = [p for p in g.find_image("hold_pos_off", 0.85) if abs(p[1] - pos[1]) < 0.1]
             if hp:
