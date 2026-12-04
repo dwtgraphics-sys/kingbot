@@ -717,7 +717,7 @@ def _find_gem_icons(g, threshold=0.72):
         ys, xs = np.where(res >= threshold)
         for x, y in zip(xs, ys):
             cand.append((float(res[y, x]), (x + tw / 2) / g.w, (y + th / 2) / g.h))
-    try:                                                     # v568: the best look-alike of the whole scan is kept
+    try:                                                     # v570: the best look-alike of the whole scan is kept
         GEM_DBG["n"] = GEM_DBG.get("n", 0) + 1
         GEM_DBG.setdefault("scores", []).append(round(bs, 2))
         if bs > GEM_DBG.get("best", 0) and bpos:
@@ -8464,16 +8464,26 @@ def read_conduct(g, sleep):
     recover_screen(g); sleep(1)
     if _queue_cards(g):
         _barb_close(g, sleep)
-    g.click_rel(0.030, 0.040); sleep(3)                      # governor avatar -> profile
     # v567: the Settings button is found like the sign-out does (gear icon, then its word). On the ArchLord
     # account (vps-04-c001, 4 Dec) Settings stands at 0.186,0.891 - the fixed point 0.244,0.910 missed it and the
     # conduct was never read ("Conduct Score icon not found", labels: '28 KM').
-    try:
-        _pimg = g.screenshot()
-        _gear = [p for p in (g.find_image("profile_settings", 0.85, img=_pimg, find_all=True) or []) if p[0] < 0.35 and p[1] > 0.7]
-        _hit = (_gear[0][0], _gear[0][1], "gear icon") if _gear else _ocr_find(_pimg, ("setting",), (0.0, 0.70, 1.0, 1.0))
-    except Exception:
-        _hit = None
+    # v570: the profile must really be open first - a map tile card ('Unoccupied') swallowed the first avatar tap.
+    _hit = None
+    for _try in range(2):
+        g.click_rel(0.030, 0.040); sleep(3)                  # governor avatar -> profile
+        try:
+            _pimg = g.screenshot()
+            _gear = [p for p in (g.find_image("profile_settings", 0.85, img=_pimg, find_all=True) or []) if p[0] < 0.35 and p[1] > 0.7]
+            if _gear or _ocr_find(_pimg, PROFILE_WORDS):
+                _hit = (_gear[0][0], _gear[0][1], "gear icon") if _gear else _ocr_find(_pimg, ("setting",), (0.0, 0.70, 1.0, 1.0))
+                break
+        except Exception:
+            pass
+        log("    conduct: the governor profile did not open" + (" - trying once more" if not _try else ""))
+        recover_screen(g); sleep(2)
+    else:
+        log("  ! conduct: the profile did not open - Settings not pressed")
+        return None
     if _hit:
         log(f"    conduct: 'Settings' found ({_hit[2]}) at {_hit[0]:.3f},{_hit[1]:.3f}")
         g.click_rel(_hit[0], _hit[1]); sleep(3)
@@ -9315,6 +9325,42 @@ def _kp_from_tiers(img):
     return None
 
 
+def _stretch_ocr(crop, chan, pct, name):
+    """v570: small light letters on a busy background: one channel (min = white text, max = gold text) is
+    contrast-stretched from its pct percentile, made dark-on-white and read by the OCR."""
+    import cv2
+    import numpy as np
+    if crop is None or crop.size == 0:
+        return ""
+    m = (crop.min(axis=2) if chan == "min" else crop.max(axis=2)).astype(np.float32)
+    lo, hi = np.percentile(m, pct), np.percentile(m, 99.5)
+    if hi - lo < 25:
+        return ""
+    g2 = np.clip((m - lo) / (hi - lo) * 255, 0, 255).astype(np.uint8)
+    g2 = 255 - cv2.resize(g2, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    g2 = cv2.copyMakeBorder(g2, 14, 14, 14, 14, cv2.BORDER_CONSTANT, value=255)
+    return " ".join(b[4] for b in _ocr_boxes(cv2.merge([g2, g2, g2]), name, scale=2.0))
+
+
+def _panel_value(img, yc):
+    """v570: the number at the right end of a profile row (Power, Kill Points...) - white digits on the blue panel.
+    The strip is contrast-stretched on its whitest channel, made dark-on-white and read by the OCR."""
+    import cv2
+    import numpy as np
+    h, w = img.shape[:2]
+    c = img[max(0, yc - int(0.018 * h)):yc + int(0.018 * h), int(0.12 * w):int(0.285 * w)]
+    if c.size == 0:
+        return ""
+    mn = c.min(axis=2).astype(np.float32)
+    lo, hi = np.percentile(mn, 50), np.percentile(mn, 99.5)
+    if hi - lo < 25:
+        return ""
+    g2 = np.clip((mn - lo) / (hi - lo) * 255, 0, 255).astype(np.uint8)
+    g2 = 255 - cv2.resize(g2, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    g2 = cv2.copyMakeBorder(g2, 14, 14, 14, 14, cv2.BORDER_CONSTANT, value=255)
+    return " ".join(b[4] for b in _ocr_boxes(cv2.merge([g2, g2, g2]), "pv0.png", scale=2.0))
+
+
 def _kp_popup(g, sleep):
     """Kill Points (i) next to the label -> 'Kill Statistics' (dark text on parchment) -> 'Total: N'."""
     import re
@@ -9527,6 +9573,9 @@ def read_profile(g, sleep):
         if not re.search(r"\d", vt):
             vb = _ocr_boxes(img0[int(0.033 * h):int(0.062 * h), int(0.07 * w):int(0.115 * w)], "vip2.png", scale=3.0)
             vt = " ".join(b[4] for b in vb).upper()
+        if not re.search(r"\d", vt):                        # v570: 'VIP 15' in small gold letters on the dark badge
+            vt = _stretch_ocr(img0[int(0.045 * h):int(0.073 * h), int(0.068 * w):int(0.105 * w)], "max", 40, "vip3.png").upper()
+            log(f"    VIP OCR stretched: {vt!r}")
         vt = re.sub(r"VIP", " VIP ", vt)
         vt = "".join({"O": "0", "S": "5", "I": "1", "L": "1", "|": "1", "B": "8"}.get(c, c) if i > vt.find("VIP") + 2 else c for i, c in enumerate(vt))
         m = re.search(r"VIP\s*(\d{1,2})", vt) or re.search(r"(\d{1,2})\s*$", vt)
@@ -9535,6 +9584,11 @@ def read_profile(g, sleep):
         pass
     g.click_rel(0.030, 0.040); sleep(3)
     img = g.screenshot()
+    try:
+        from common import profile_panel_open
+        _panel_layout = bool(profile_panel_open(img))
+    except Exception:
+        _panel_layout = True                                 # unsure -> no blind taps on the profile
     prof = {"read_at": _t.strftime("%Y-%m-%d %H:%M")}
     try:
         if not _profile_open(img):
@@ -9560,7 +9614,8 @@ def read_profile(g, sleep):
             strip = img[max(0, y - 5):y + int(0.032 * h), int(0.02 * w):int(0.28 * w)]
             val = img[max(0, y - 5):y + int(0.032 * h), int(0.12 * w):int(0.28 * w)]
             tries = []
-            for nm, fn in (("strip3", lambda: " ".join(b[4] for b in _ocr_boxes(strip, "pv1.png", scale=3.0))),
+            for nm, fn in (("panel", lambda: _panel_value(img, y + int(0.012 * h))),
+                           ("strip3", lambda: " ".join(b[4] for b in _ocr_boxes(strip, "pv1.png", scale=3.0))),
                            ("stripbin", lambda: _ocr_bin(strip, "pv2.png", thr=170, scale=2.0)),
                            ("val4", lambda: " ".join(b[4] for b in _ocr_boxes(val, "pv3.png", scale=4.0))),
                            ("sheet", lambda: _ocr_sheet([strip, val], "pv4.png", thr=170)[1])):
@@ -9608,7 +9663,10 @@ def read_profile(g, sleep):
                 m0 = re.search(r"(\d{1,3}(?:[,.]\d{3})+|\d+)\s*$", ln)     # v363: small accounts (4,287) too
                 prof["power"] = num(ln) or (int(re.sub(r"\D", "", m0.group(1))) if m0 else None) or num(val_at(i))
             elif low.startswith("kil") or low.startswith("ki11"):
-                prof["kp"] = num(ln) or _kp_popup(g, sleep)
+                # v570: the value is read on the row first. The Kill Statistics popup is opened only on the old
+                # full-screen profile: on the side-panel profile (vps-04-c001, 4 Dec) its fixed point 0.078,0.413
+                # is the governor NAME, which opens 'Edit Nickname' (500 gems) - never tapped there.
+                prof["kp"] = num(ln) or num(val_at(i)) or (None if _panel_layout else _kp_popup(g, sleep))
             if "gid" not in prof:
                 m = re.search(r"(\d{7,})", ln)
                 if m and i <= 2:
