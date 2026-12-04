@@ -5448,7 +5448,7 @@ def _cmd_faces(save=False):
     path = os.path.join(BASE, "commander_faces.json")
     if save:
         try:
-            out = {n: [base64.b64encode(v.tobytes()).decode() for v in vs[-3:]] for n, vs in (CMD_FACES["data"] or {}).items()}
+            out = {n: [base64.b64encode(v.tobytes()).decode() for v in vs[-(40 if n == "?" else 3):]] for n, vs in (CMD_FACES["data"] or {}).items()}
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(out, f)
@@ -5592,8 +5592,17 @@ def _cmd_fast(g, sleep):
     level) is tapped once, and its picture is learned. The list is pulled up until it stops moving.
     -> ({name: avatar}, {name: level}) or None when the list could not be read this way."""
     import cv2, base64, numpy as np
+    import control as _cc, time as _tm
     faces = _cmd_faces()
     found, levels, taps, known, prev, learned = {}, {}, 0, 0, None, False
+    # v553: what the last read of THIS character found: {name: {"level", "owned", "at"}}. A known portrait whose
+    # small number was not read keeps the level of the last 24 hours, and a portrait that was not recruited then is
+    # not tapped again for 24 hours (the 0/10 ones at the end of the list were tapped on every read).
+    seen_path = os.path.join(BASE, "commanders_seen.json")
+    ck = str((_cc.CITY.get("profile") or {}).get("name") or "?")
+    seen_all = load_json(seen_path, {}) if os.path.isfile(seen_path) else {}
+    seen = seen_all.get(ck) if isinstance(seen_all.get(ck), dict) else {}
+    now, skipped = _tm.time(), 0
     for page in range(16):
         img = g.screenshot()
         h, w = img.shape[:2]
@@ -5613,8 +5622,17 @@ def _cmd_fast(g, sleep):
             name, sc, sc2 = _face_match(c["big"]) if faces else (None, 0, 0)
             ok = bool(name) and sc >= 0.90 and sc - sc2 >= 0.06
             lvl = c["level"]
-            if ok and name in found:
+            if ok and (name in found or name == "?"):
                 continue
+            old = seen.get(name) if ok else None
+            fresh = bool(old) and now - float(old.get("at") or 0) < 86400
+            from_cache = False
+            if ok and not lvl and fresh:
+                if not old.get("owned"):
+                    skipped += 1
+                    continue
+                lvl = int(old.get("level") or 0)
+                from_cache = bool(lvl)
             if not ok or not lvl:                            # a new face, or its level was not read: one tap
                 g.click_rel(c["x"], c["y"]); sleep(1.0)
                 taps += 1
@@ -5625,9 +5643,13 @@ def _cmd_fast(g, sleep):
                         if all(_face_sim(c["big"], v) < 0.95 for v in faces[n2]):
                             faces[n2].append(c["face"]); learned = True
                     name = n2
-                elif not ok:
+                elif not ok:                                 # no name on the right: remembered, not tapped again
+                    faces.setdefault("?", [])
+                    if len(faces["?"]) < 40:
+                        faces["?"].append(c["face"]); learned = True
                     continue
                 lvl = l2 or lvl
+                seen[name] = {"level": int(lvl or 0), "owned": bool(lvl), "at": now}
             else:
                 known += 1
             if not name or name in found or not lvl:
@@ -5639,10 +5661,18 @@ def _cmd_fast(g, sleep):
                 if okj:
                     av = "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
             found[name], levels[name] = av, int(lvl)
+            if not from_cache:
+                seen[name] = {"level": int(lvl), "owned": True, "at": now}
         _drag(g, 0.106, 0.80, 0.106, 0.36); sleep(1.3)        # about three rows up
     if learned:
         _cmd_faces(save=True)
-    log(f"    commanders (fast): {len(found)} read - {known} by their picture, {taps} tap(s); {len(faces)} portrait(s) known")
+    try:
+        seen_all[ck] = seen
+        save_json(seen_path, seen_all)
+    except Exception:
+        pass
+    log(f"    commanders (fast): {len(found)} read - {known} by their picture, {taps} tap(s), {skipped} not recruited left alone; "
+        f"{len(faces)} portrait(s) known")
     return found, levels
 
 
