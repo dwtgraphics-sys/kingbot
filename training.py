@@ -126,3 +126,406 @@ def explore3(g, sleep, unit="archer", busy="infantry"):
                 log(f"  train explore3: after USE title '{qm.window_title(g)[:50]}'")
     smart.recover_screen(g)
     return True
+
+
+# ------------------------------------------------------------------ the task
+COSTS = {"infantry": ("food", "wood", "gold"), "archer": ("wood", "stone", "gold"),
+         "cavalry": ("food", "stone", "gold"), "siege": ("food", "wood", "stone", "gold")}
+RES_TOP = {"food": 0.698, "wood": 0.772, "stone": 0.836, "gold": 0.903}     # the amounts in the top bar (y 0.022)
+LAST_RUN = {}
+
+
+def _open_window(g, sleep, unit):
+    """Queue Overview row -> the building -> Train. True when the training window is open."""
+    import smart
+    for attempt in range(3):
+        if qm.press_row_action(g, sleep, "train", match=lambda r: qm.unit_of(r["name"]) == unit):
+            if qm.window_open(g, ("training", "train")):
+                return True
+            sleep(1.5)
+            if qm.window_open(g, ("training", "train")):
+                return True
+            log(f"    train: {unit}: the training window did not open (title '{qm.window_title(g)[:40]}')"
+                + (" - trying again" if attempt < 2 else ""))
+        smart.recover_screen(g)
+    _shot(g, f"train_noopen_{unit}.png")
+    return False
+
+
+def _tier_state(g, img):
+    """Which tiers are researched (coloured portrait) and which carry the green 'can be upgraded' arrow."""
+    import cv2
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    H, W = img.shape[:2]
+    k = W / 941.0
+    opened, arrow = {}, {}
+    for t in range(1, 6):
+        x, y = qm.rel(g, qm.TIER_DX[t], -94, img)
+        x, y = int(x * W), int(y * H)
+        opened[t] = float(hsv[max(0, y - 12):y + 12, max(0, x - 12):x + 12, 1].mean()) > 40
+        ax, ay = int(x - 17 * k), int(y - 22 * k)
+        box = hsv[max(0, ay - 7):ay + 7, max(0, ax - 7):ax + 7]
+        green = ((box[..., 0] > 38) & (box[..., 0] < 90) & (box[..., 1] > 110) & (box[..., 2] > 120)).mean() if box.size else 0
+        arrow[t] = float(green) > 0.18
+    return opened, arrow
+
+
+def _set_amount(g, sleep, n):
+    """The number next to the slider: tap it, type, Enter. Returns the number the window shows afterwards."""
+    from common import press_key
+    import smart
+    g.click_rel(*qm.rel(g, 197, 31)); sleep(1.2)
+    _type_number(n, sleep)
+    press_key("enter"); sleep(1.3)
+    img = g.screenshot()
+    h, w = img.shape[:2]
+    x0, y0 = qm.rel(g, 168, 20, img); x1, y1 = qm.rel(g, 226, 43, img)
+    try:
+        txt = " ".join(smart._ocr_lines(img[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)], "train_amount.png", scale=3.0))
+        got = int(re.sub(r"\D", "", txt) or 0)
+    except Exception:
+        got = 0
+    return got
+
+
+def _short(g, img, unit):
+    """Resources whose cost is written in red in the open training window."""
+    import cv2
+    H, W = img.shape[:2]
+    names = COSTS.get(unit, ())
+    x0, y0 = qm.rel(g, -30, 50, img); x1, y1 = qm.rel(g, 232, 74, img)
+    row = img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]
+    hsv = cv2.cvtColor(row, cv2.COLOR_BGR2HSV)
+    red = ((hsv[..., 0] < 8) | (hsv[..., 0] > 172)) & (hsv[..., 1] > 150) & (hsv[..., 2] > 150)
+    out = []
+    n = len(names)
+    for i, nm in enumerate(names):
+        seg = red[:, int(i * red.shape[1] / n):int((i + 1) * red.shape[1] / n)]
+        if seg.size and float(seg.mean()) > 0.012:
+            out.append(nm)
+    return out
+
+
+def _speed_rows(g, img):
+    """Rows of the SPEED UP window that are fully on screen: [{minutes, kind, y, owned, name}]."""
+    import smart
+    H, W = img.shape[:2]
+    x0, y0 = qm.rel(g, -165, -92, img); x1, y1 = qm.rel(g, 100, 150, img)
+    X0, Y0 = int(x0 * W), int(y0 * H)
+    boxes = smart._ocr_boxes(img[Y0:int(y1 * H), X0:int(x1 * W)], "speed_rows.png", 2.0)
+    k = W / 941.0
+    rows = []
+    for bx1, by1, bx2, by2, txt in boxes:
+        t = txt.lower().replace("|", "l")
+        m = re.match(r"^\W*([\dil]+)\s*-?\s*(minute|hour|day|min)s?\b(.*)", t)
+        if not m or "speedup" not in t.replace(" ", ""):
+            continue
+        num = int(re.sub(r"[il]", "1", m.group(1)) or 0)
+        minutes = num * {"minute": 1, "min": 1, "hour": 60, "day": 1440}[m.group(2)]
+        rest = m.group(3)
+        kind = "training" if "train" in rest else ("other" if re.search(r"build|research|heal", rest) else "universal")
+        y = (Y0 + (by1 + by2) / 2.0) / H + 15 * k / H
+        owned = 0
+        for cx1, cy1, cx2, cy2, c in boxes:
+            if "owned" in c.lower() and 0 < (cy1 - by1) < 45 * k * 2.0 / 2.0 + 30:
+                owned = int(re.sub(r"\D", "", c) or 0)
+                break
+        rows.append({"minutes": minutes, "kind": kind, "y": y, "owned": owned, "name": txt.strip()[:34]})
+    lo = 0.5 - 70 * k / H
+    hi = 0.5 + 128 * k / H
+    return [r for r in rows if lo <= r["y"] <= hi and r["minutes"] > 0]
+
+
+def _speed_left(g, img):
+    import smart
+    H, W = img.shape[:2]
+    x0, y0 = qm.rel(g, -60, -118, img); x1, y1 = qm.rel(g, 80, -98, img)
+    try:
+        txt = " ".join(smart._ocr_lines(img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)], "speed_left.png", scale=3.0))
+    except Exception:
+        txt = ""
+    m = re.search(r"(?:(\d+)\s*d\D{0,3})?(\d{1,2})\D(\d{2})\D(\d{2})", txt)
+    if not m:
+        return None
+    return int(m.group(1) or 0) * 86400 + int(m.group(2)) * 3600 + int(m.group(3)) * 60 + int(m.group(4))
+
+
+def _bulk(g, img, y):
+    """The 'xN' bubble left of a USE button that was just pressed -> N or 0."""
+    import smart
+    H, W = img.shape[:2]
+    k = W / 941.0
+    x0, _ = qm.rel(g, 28, 0, img); x1, _ = qm.rel(g, 108, 0, img)
+    Y0, Y1 = int((y - 18 * k / H) * H), int((y + 18 * k / H) * H)
+    try:
+        txt = " ".join(smart._ocr_lines(img[Y0:Y1, int(x0 * W):int(x1 * W)], "speed_bulk.png", scale=3.0)).lower()
+    except Exception:
+        txt = ""
+    m = re.search(r"[x×]\s*([\d,]+)", txt)
+    return int(m.group(1).replace(",", "")) if m else 0
+
+
+def speed_finish(g, sleep, unit, universal=False, max_steps=16):
+    """The SPEED UP window is open: finish the running queue with speedup ITEMS (never gems).
+    Biggest item that still fits first; the game's own 'xN' button uses several of one item at once.
+    Returns {minutes: count} of what was used and whether the queue finished."""
+    import smart
+    from common import close_gem_dialogs
+    used, finished = {}, False
+    for _ in range(3):                                       # the biggest items are at the bottom of the list
+        smart._drag(g, *qm.rel(g, -40, 110), *qm.rel(g, -40, -60)); sleep(0.9)
+    stuck = 0
+    for step in range(max_steps):
+        if close_gem_dialogs(g):
+            log("    ! speedups: a 'spend gems' window appeared - answered NO and stopped")
+            break
+        img = g.screenshot()
+        if "speed" not in qm.window_title(g, img):
+            finished = True
+            break
+        left = _speed_left(g, img)
+        rows = [r for r in _speed_rows(g, img) if r["kind"] == "training" or (universal and r["kind"] == "universal")]
+        if step == 0:
+            _shot(g, f"train_speed_{unit}.png", img)
+        fit = [r for r in rows if left is None or r["minutes"] * 60 <= left]
+        pick = max(fit, key=lambda r: r["minutes"]) if fit else None
+        if pick is None:
+            before = [r["name"] for r in _speed_rows(g, img)]
+            smart._drag(g, *qm.rel(g, -40, -40), *qm.rel(g, -40, 110)); sleep(1.0)     # smaller items are higher up
+            after = [r["name"] for r in _speed_rows(g, g.screenshot())]
+            if after == before:                              # the top of the list: finish with the smallest item
+                stuck += 1
+                small = min(rows, key=lambda r: r["minutes"]) if rows else None
+                if small is None or stuck > 2:
+                    log(f"    speedups: {unit}: no usable speedup left in the bag (time left {left})")
+                    break
+                pick = small
+            else:
+                continue
+        g.click_rel(*qm.rel(g, 162, 0)[:1], pick["y"]); sleep(1.8)
+        used[pick["minutes"]] = used.get(pick["minutes"], 0) + 1
+        img2 = g.screenshot()
+        if "speed" not in qm.window_title(g, img2):
+            finished = True
+            break
+        n = _bulk(g, img2, pick["y"])
+        left2 = _speed_left(g, img2)
+        if n >= 1 and (left2 is None or n * pick["minutes"] * 60 <= left2 + 30):
+            g.click_rel(*qm.rel(g, 70, 0)[:1], pick["y"]); sleep(2.0)
+            used[pick["minutes"]] += n
+    else:
+        log(f"    speedups: {unit}: stopped after {max_steps} steps")
+    if not finished and "speed" in qm.window_title(g):
+        qm.close_window(g, sleep)
+    total = sum(m * c for m, c in used.items())
+    log(f"    speedups: {unit}: used " + (", ".join(f"{c} x {m} min" for m, c in sorted(used.items())) or "nothing")
+        + f" ({total // 60} h {total % 60} min)" + (" - finished" if finished else " - not finished"))
+    return {"used": used, "finished": finished, "minutes": total}
+
+
+def _speed_unit(g, sleep, unit, universal):
+    """A busy troop building: its row -> the speedup button -> finish with items. Returns speed_finish's result."""
+    import smart
+    for attempt in range(2):
+        if not qm.tap_row(g, sleep, "train", match=lambda r: qm.unit_of(r["name"]) == unit):
+            return None
+        spot = None
+        for _w in range(4):
+            sleep(1.5)
+            img = g.screenshot()
+            spot = qm.glowing_button(g, img)
+            if spot:
+                break
+        if not spot:
+            hexb = g.find_image("btn_speedup_hex", 0.8, img=img)
+            spot = hexb[0] if hexb else None
+        if spot:
+            g.click_rel(*spot); sleep(2.5)
+            if "speed" in qm.window_title(g):
+                res = speed_finish(g, sleep, unit, universal)
+                smart.recover_screen(g)
+                return res
+        smart.recover_screen(g)
+    log(f"    ! speedups: {unit}: the speed-up window did not open")
+    return None
+
+
+def _train_one(g, sleep, unit, mode, tier, units, upgrade, use_res_items):
+    """One troop type, window to TRAIN. Returns 'ok' / 'upgrade' / 'no_res' / False and a text for the report."""
+    import smart
+    from common import close_gem_dialogs
+    if not _open_window(g, sleep, unit):
+        return False, "the training window did not open"
+    img = g.screenshot()
+    opened, arrow = _tier_state(g, img)
+    top = next((t for t in range(5, 0, -1) if opened[t]), None)
+    if top is None:
+        qm.close_window(g, sleep)
+        return False, "no researched tier seen"
+    want = top if mode != "advanced" else max(1, min(5, int(tier or 1)))
+    if not opened.get(want):
+        low = next((t for t in range(want, 0, -1) if opened[t]), top)
+        log(f"    train: {unit}: tier {want} is not researched - tier {low} instead")
+        want = low
+    did_up = False
+    if upgrade:
+        src = next((t for t in range(top - 1, 0, -1) if arrow[t]), None)
+        if src is None:
+            log(f"    train: {unit}: no lower-tier units to upgrade - training new ones")
+        else:
+            g.click_rel(*qm.rel(g, qm.TIER_DX[src], -94)); sleep(1.3)
+            g.click_rel(*qm.rel(g, -213, -94)); sleep(1.8)
+            _shot(g, f"train_upmode_{unit}.png")
+            did_up = src
+    if not did_up:
+        g.click_rel(*qm.rel(g, qm.TIER_DX[want], -94)); sleep(1.3)
+    got = _set_amount(g, sleep, units)
+    img = g.screenshot()
+    _shot(g, f"train_ready_{unit}.png", img)
+    short = _short(g, img, unit)
+    if short:
+        log(f"    train: {unit}: not enough {', '.join(short)} for {got or units:,} units")
+        if not use_res_items:
+            qm.close_window(g, sleep)
+            return "no_res", "not enough " + ", ".join(short)
+        qm.close_window(g, sleep)
+        smart.recover_screen(g)
+        filled = fill_resources(g, sleep, short)
+        if not filled:
+            return "no_res", "not enough " + ", ".join(short) + " and no bag items used"
+        return _train_one(g, sleep, unit, mode, tier, units, upgrade, False)
+    g.click_rel(*qm.rel(g, 175, 118)); sleep(3)
+    if close_gem_dialogs(g):
+        log(f"    ! train: {unit}: the game asked for gems - answered NO")
+        qm.close_window(g, sleep)
+        return "no_res", "the game asked for gems (answered NO)"
+    if "training" in qm.window_title(g):
+        _shot(g, f"train_still_{unit}.png")
+        qm.close_window(g, sleep)
+        return "no_res", "the window stayed open after TRAIN"
+    what = (f"upgrade of {got or units:,} tier-{did_up} units" if did_up else f"tier {want} x {got or units:,}")
+    log(f"  train: {unit}: {what} started")
+    return ("upgrade" if did_up else "ok"), what
+
+
+def fill_resources(g, sleep, names):
+    """Bag items for the resources that are short: the amount in the top bar opens the game's own list of items."""
+    import smart
+    from common import close_gem_dialogs
+    done = 0
+    for nm in names:
+        x = RES_TOP.get(nm)
+        if not x:
+            continue
+        g.click_rel(x, 0.022); sleep(2.5)
+        img = g.screenshot()
+        _shot(g, f"train_res_{nm}.png", img)
+        if close_gem_dialogs(g):
+            continue
+        H, W = img.shape[:2]
+        use = [b for b in smart._ocr_boxes(img[:, int(0.55 * W):int(0.78 * W)], "res_use.png", 2.0)
+               if b[4].strip().lower() == "use"]
+        if not use:
+            log(f"    train: bag items for {nm}: no USE button seen (picture kept)")
+            smart.recover_screen(g)
+            continue
+        b = max(use, key=lambda b: b[1])                      # the lowest row on screen = the biggest pack shown
+        g.click_rel((0.55 * W + (b[0] + b[2]) / 2.0) / W, ((b[1] + b[3]) / 2.0) / H); sleep(1.8)
+        _shot(g, f"train_res_{nm}_after.png")
+        close_gem_dialogs(g)
+        done += 1
+        log(f"    train: one bag item of {nm} used")
+        smart.recover_screen(g)
+    return done
+
+
+def run(g, sleep, mode="default",
+        inf_on=True, inf_units=1000, inf_upgrade=False, inf_tier=1,
+        cav_on=True, cav_units=1000, cav_upgrade=False, cav_tier=1,
+        arch_on=True, arch_units=1000, arch_upgrade=False, arch_tier=1,
+        siege_on=True, siege_units=1000, siege_upgrade=False, siege_tier=1,
+        use_res_items=False, use_speedups=False, universal_speedups=False, only=None, **_ignored):
+    """Train Troops. Per troop type: on/off, batch size, 'upgrade low tier first', tier (Advanced mode)."""
+    import smart
+    def num(v, d):
+        try:
+            return max(1, int(str(v).replace(",", "").strip()))
+        except Exception:
+            return d
+    cfg = {"infantry": (inf_on, num(inf_units, 1000), inf_upgrade, inf_tier),
+           "cavalry": (cav_on, num(cav_units, 1000), cav_upgrade, cav_tier),
+           "archer": (arch_on, num(arch_units, 1000), arch_upgrade, arch_tier),
+           "siege": (siege_on, num(siege_units, 1000), siege_upgrade, siege_tier)}
+    if only:
+        cfg = {u: v for u, v in cfg.items() if u in (only if isinstance(only, (list, tuple)) else [only])}
+    if not smart._go_city(g, sleep):
+        log("  ! train: not in the city view")
+        return True
+    report = {}
+    if time.time() < qm.TRAIN_NORES["until"] and not use_res_items:
+        log("  - train: skipped - not enough resources last time, next try after "
+            + time.strftime("%H:%M", time.localtime(qm.TRAIN_NORES["until"])))
+        return True
+    try:
+        if qm.panel_visible(g.screenshot()):
+            qm.close_panel(g, sleep)
+        qm.collect_trained(g, sleep)
+    except Exception as e:
+        log(f"    (collect trained troops failed: {e!r})")
+    q = qm.scan(g, sleep, force=True, sections=("train",))
+    if not q or not q.get("train"):
+        log("  - train: the Unit Training rows were not read - next round")
+        return "retry"
+    state = {r["unit"]: r for r in q["train"] if r.get("unit")}
+    for unit, (on, units, upgrade, tier) in cfg.items():
+        if not on:
+            report[unit] = "off"
+            continue
+        r = state.get(unit)
+        if not r:
+            report[unit] = "row not read"
+            continue
+        if not smart.has_building(smart.UNIT_NEEDS.get(unit)):
+            report[unit] = "building not built"
+            continue
+        notes = []
+        if r["state"] == "busy":
+            if not use_speedups:
+                report[unit] = "still training"
+                continue
+            sp = _speed_unit(g, sleep, unit, universal_speedups)
+            if not sp or not sp["finished"]:
+                report[unit] = "still training (speedups: " + (f"{sp['minutes']} min used" if sp else "window not opened") + ")"
+                continue
+            notes.append(f"finished the running batch with {sum(sp['used'].values())} speedup(s)")
+            sleep(2.0)
+        qm.collect_trained(g, sleep)
+        res, text = _train_one(g, sleep, unit, mode, tier, units, upgrade, use_res_items)
+        smart.recover_screen(g)
+        if res == "no_res":
+            qm.TRAIN_NORES["at"] = time.time()
+            qm.TRAIN_NORES["until"] = time.time() + qm.TRAIN_NORES_WAIT
+            report[unit] = "; ".join(notes + [text])
+            log("  train: not enough resources - the other troops are skipped, tried again in "
+                f"{qm.TRAIN_NORES_WAIT // 60} min")
+            break
+        if not res:
+            report[unit] = "; ".join(notes + ["not started: " + text])
+            continue
+        qm.TRAIN_NORES["until"] = 0
+        notes.append(text)
+        if use_speedups:
+            sp = _speed_unit(g, sleep, unit, universal_speedups)
+            if sp:
+                notes.append(f"{sum(sp['used'].values())} speedup(s), " + ("finished" if sp["finished"] else "not finished"))
+                if sp["finished"]:
+                    sleep(2.0)
+                    qm.collect_trained(g, sleep)
+        report[unit] = "; ".join(notes)
+    try:
+        qm.reset_timers()
+    except Exception:
+        pass
+    LAST_RUN.clear(); LAST_RUN.update(report)
+    log("  train: " + " | ".join(f"{u}: {t}" for u, t in report.items()))
+    return True

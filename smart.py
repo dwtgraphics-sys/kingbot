@@ -3022,17 +3022,23 @@ def train_troops(g, sleep, tier=4, fast=False, buildings=None, use_bag=False,
     return True
 
 
-def train_troops_new(g, sleep, explore=False, unit="infantry", tier=4, units=1000, train=True, **kw):
-    kw.update(unit=unit, tier=tier, units=units, train=train)
-    """v570: the Train Troops task (training.py); `explore` only photographs the windows."""
+def train_troops_new(g, sleep, explore=False, mode="default",
+                     inf_on=True, inf_units=1000, inf_upgrade=False, inf_tier=1,
+                     cav_on=True, cav_units=1000, cav_upgrade=False, cav_tier=1,
+                     arch_on=True, arch_units=1000, arch_upgrade=False, arch_tier=1,
+                     siege_on=True, siege_units=1000, siege_upgrade=False, siege_tier=1,
+                     use_res_items=False, use_speedups=False, universal_speedups=False, only=None):
+    """v574: the Train Troops task (training.py) - every troop type has its own switch, batch size and tier."""
     import training
-    if explore == 2:
-        return training.explore2(g, sleep, **{k: v for k, v in kw.items() if k in ("unit", "tier", "units", "train")})
-    if explore == 3:
-        return training.explore3(g, sleep)
     if explore:
         return training.explore(g, sleep)
-    return training.run(g, sleep, **kw) if hasattr(training, "run") else train_troops(g, sleep)
+    return training.run(g, sleep, mode=mode,
+                        inf_on=inf_on, inf_units=inf_units, inf_upgrade=inf_upgrade, inf_tier=inf_tier,
+                        cav_on=cav_on, cav_units=cav_units, cav_upgrade=cav_upgrade, cav_tier=cav_tier,
+                        arch_on=arch_on, arch_units=arch_units, arch_upgrade=arch_upgrade, arch_tier=arch_tier,
+                        siege_on=siege_on, siege_units=siege_units, siege_upgrade=siege_upgrade, siege_tier=siege_tier,
+                        use_res_items=use_res_items, use_speedups=use_speedups,
+                        universal_speedups=universal_speedups, only=only)
 
 
 SMART["train_troops"] = train_troops_new

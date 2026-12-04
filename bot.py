@@ -92,7 +92,7 @@ START_VER = [0]
 RUN_NOW = [False]        # v150: the dashboard's "run now" button starts a round even while paused
 TASK_NOW = [0.0, ""]     # v154: (started at, task name) - a task that never ends is aborted
 TASK_LIMIT = 900         # v154: one activity may not run longer than 15 minutes
-TASK_LIMITS = {"queue_manager": 1800, "sunset_canyon": 1500, "attack_barbarians": 1500, "chain_barbarians": 1500}   # v371: barbarians stop themselves at 11 min    # v244: the queue manager does several jobs (train, build, donate x20 ...) in one task
+TASK_LIMITS = {"queue_manager": 1800, "train": 1500, "train_troops": 1500, "sunset_canyon": 1500, "attack_barbarians": 1500, "chain_barbarians": 1500}   # v371: barbarians stop themselves at 11 min    # v244: the queue manager does several jobs (train, build, donate x20 ...) in one task
 
 RESTART_CODE = 3  # 3_start_bot.bat restarts the bot when it exits with this code
 
@@ -2670,6 +2670,9 @@ def queue_tasks(tasks):
     """v197: the old separate tasks (train, heal, build_upgrade, research, alliance_tech, materials, scout) are one
     task now: queue_manager, driven by the game's Queue Overview. Settings made before keep working: when the
     dashboard has not sent a queue_manager task yet, it is built from the old ones (on/off and their options)."""
+    if any(t.get("routine") in ("train", "train_troops") and ("mode" in t or "inf_on" in t) for t in tasks):
+        # v574 (owner): Train Troops is a task of its own again - the queue manager no longer trains
+        tasks = [dict(t, train=False) if t.get("routine") == "queue_manager" else t for t in tasks]
     if any(t.get("routine") == "queue_manager" for t in tasks):
         return tasks
     old = {t.get("routine"): t for t in tasks}
