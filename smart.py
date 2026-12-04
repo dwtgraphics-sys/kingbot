@@ -5624,22 +5624,34 @@ def _cmd_fast(g, sleep):
                 continue
             name, sc, sc2 = _face_match(c["big"]) if faces else (None, 0, 0)
             ok = bool(name) and ((sc >= 0.90 and sc - sc2 >= 0.03) or (sc >= 0.80 and sc - sc2 >= 0.05))   # v555
-            lvl = c["level"]
+            lvl, sheet_lvl = c["level"], 0
             if ok and (name in found or name == "?"):
                 continue
             old = seen.get(name) if ok else None
-            fresh = bool(old) and now - float(old.get("at") or 0) < 86400
+            fresh = bool(old) and now - float(old.get("at") or 0) < (7 * 86400 if old.get("owned") else 86400)
             from_cache = False
-            if ok and not lvl and fresh:
-                if not old.get("owned"):
-                    skipped += 1
-                    continue
-                lvl = int(old.get("level") or 0)
-                from_cache = bool(lvl)
+            if ok and fresh and not old.get("owned") and not lvl:
+                skipped += 1
+                continue
+            # v556: the small number is a hint, the level read on the commander's own page is the truth (the sheet gave
+            # "46" for a level 60). Same as the confirmed level -> kept. Different -> one tap to check; a misreading the
+            # tap disproved is remembered and not checked again.
+            if ok and fresh and old.get("owned") and int(old.get("level") or 0):
+                if not lvl or lvl == int(old["level"]) or lvl == old.get("bad"):
+                    lvl = int(old["level"])
+                    from_cache = True
+                else:
+                    sheet_lvl, lvl = lvl, 0                   # goes to the tap below
+            elif ok and lvl:
+                sheet_lvl, lvl = lvl, 0                       # never confirmed yet: tap once
             if not ok or not lvl:                            # a new face, or its level was not read: one tap
                 g.click_rel(c["x"], c["y"]); sleep(1.0)
                 taps += 1
                 n2, l2 = _cmd_read_right(g, g.screenshot())
+                if n2 and not l2 and (c["level"] or (old and old.get("owned"))):   # the page was still sliding in
+                    sleep(0.7)
+                    n2b, l2 = _cmd_read_right(g, g.screenshot())
+                    n2 = n2b or n2
                 why.append(f"p{page} {c['x']:.2f},{c['ry']:.2f} {'face ' + str(name) + ' %.2f/%.2f' % (sc, sc2) if not ok else 'level of ' + str(name)} -> {n2} {l2}")
                 if n2:
                     if not ok or n2 != name:
@@ -5652,8 +5664,10 @@ def _cmd_fast(g, sleep):
                     if len(faces["?"]) < 40:
                         faces["?"].append(c["face"]); learned = True
                     continue
-                lvl = l2 or lvl
+                lvl = l2 or lvl or (sheet_lvl if not l2 and c["level"] else 0)
                 seen[name] = {"level": int(lvl or 0), "owned": bool(lvl), "at": now}
+                if l2 and c["level"] and c["level"] != l2:
+                    seen[name]["bad"] = c["level"]
             else:
                 known += 1
             if not name or name in found or not lvl:
@@ -5665,13 +5679,12 @@ def _cmd_fast(g, sleep):
                 if okj:
                     av = "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
             found[name], levels[name] = av, int(lvl)
-            if not from_cache:
-                seen[name] = {"level": int(lvl), "owned": True, "at": now}
-        sx_, sy_ = g.to_screen(0.106, 0.80)                  # v554: three rows up, slowly and held at the end - a quick
-        ex_, ey_ = g.to_screen(0.106, 0.40)                  # drag flings the list and rows are jumped over
+        # v554: pulled up slowly and held at the end - a quick
+        sx_, sy_ = g.to_screen(0.106, 0.87)                  # v556: four rows (five are whole on a screen)
+        ex_, ey_ = g.to_screen(0.106, 0.34)                  # drag flings the list and rows are jumped over
         pyautogui.moveTo(sx_, sy_); pyautogui.mouseDown()
-        pyautogui.moveTo(ex_, ey_, duration=1.0); sleep(0.35)
-        pyautogui.mouseUp(); sleep(0.9)
+        pyautogui.moveTo(ex_, ey_, duration=0.8); sleep(0.3)
+        pyautogui.mouseUp(); sleep(0.6)
     if why:
         log("    commanders (fast) taps: " + " ; ".join(why)[:1800])
     if learned:
