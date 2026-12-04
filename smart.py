@@ -686,6 +686,9 @@ def _white_mask(img):
     return cv2.inRange(hsv, (0, 0, 215), (180, 60, 255))
 
 
+GEM_DBG = {}
+
+
 def _find_gem_icons(g, threshold=0.72):
     """Gem deposit icons (white hexagon) on the zoomed-out map, as relative points (UI areas ignored)."""
     import cv2, numpy as np
@@ -701,6 +704,18 @@ def _find_gem_icons(g, threshold=0.72):
     t = _white_mask(tpl).astype(np.float32)
     res = cv2.matchTemplate(m, t, cv2.TM_CCOEFF_NORMED)
     th, tw = t.shape
+    try:                                                     # v568: the best look-alike of the whole scan is kept
+        bs = float(res.max())
+        GEM_DBG["n"] = GEM_DBG.get("n", 0) + 1
+        GEM_DBG.setdefault("scores", []).append(round(bs, 2))
+        if bs > GEM_DBG.get("best", 0):
+            GEM_DBG["best"] = bs
+            by_, bx_ = np.unravel_index(int(res.argmax()), res.shape)
+            im2 = img.copy()
+            cv2.rectangle(im2, (int(bx_) - 4, int(by_) - 4), (int(bx_) + tw + 4, int(by_) + th + 4), (0, 0, 255), 1)
+            cv2.imwrite(os.path.join(BASE, "claude_out", "gem_best.png"), im2)
+    except Exception:
+        pass
     ys, xs = np.where(res >= threshold)
     hits = []
     for x, y in sorted(zip(xs, ys), key=lambda p: -res[p[1], p[0]]):
@@ -1067,6 +1082,11 @@ def gather_gems(g, sleep, max_armies=4, day_limit=1200, max_level=0, search_radi
                     press_key("esc"); sleep(1)
             else:
                 log("  - gather_gems: deposit not found after zooming in")
+                try:
+                    import cv2
+                    cv2.imwrite(os.path.join(BASE, "claude_out", "gem_zoomfail.png"), g.screenshot())
+                except Exception:
+                    pass
             # back to the zoomed-out view at the same place
             pyautogui.moveTo(cx, cy)
             for _ in range(2):
@@ -1085,6 +1105,11 @@ def gather_gems(g, sleep, max_armies=4, day_limit=1200, max_level=0, search_radi
         press_key("space"); sleep(4)
     if not sent:
         log(f"  gather_gems: no free gem deposit seen on {pans + 1} map screens around the city")
+    try:
+        log(f"    gem scan: {GEM_DBG.get('n', 0)} look(s), best look-alike {GEM_DBG.get('best', 0):.2f} (0.72 is a deposit); per look: {GEM_DBG.get('scores', [])[:40]}")
+        GEM_DBG.clear()
+    except Exception:
+        pass
     log(f"  gather_gems: {sent} armies sent to gems")
     return True
 
