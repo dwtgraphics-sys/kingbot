@@ -316,7 +316,7 @@ def speed_finish(g, sleep, unit, universal=False, max_steps=40, test_one_univers
             pick = min(fit, key=lambda r: r["minutes"]) if any(r["minutes"] <= 5 for r in fit) else None
         if pick is None:
             before = [r["name"] for r in allrows]
-            smart._drag(g, *qm.rel(g, -40, -40), *qm.rel(g, -40, 110)); sleep(1.2)     # smaller items are higher up
+            smart._drag(g, *qm.rel(g, -40, -30), *qm.rel(g, -40, 45), 1.1); sleep(1.2)   # one row up: smaller items
             after = [r["name"] for r in _speed_rows(g, g.screenshot())]
             if after != before:
                 continue
@@ -484,9 +484,10 @@ def _train_one(g, sleep, unit, mode, tier, units, upgrade, use_res_items):
         if not use_res_items:
             qm.close_window(g, sleep)
             return "no_res", "not enough " + ", ".join(short)
+        need = _need(g, img, unit, short)
         qm.close_window(g, sleep)
         smart.recover_screen(g)
-        filled = fill_resources(g, sleep, short)
+        filled = fill_resources(g, sleep, need)
         if not filled:
             return "no_res", "not enough " + ", ".join(short) + " and no bag items used"
         return _train_one(g, sleep, unit, mode, tier, units, upgrade, False)
@@ -504,35 +505,136 @@ def _train_one(g, sleep, unit, mode, tier, units, upgrade, use_res_items):
     return ("upgrade" if did_up else "ok"), what
 
 
-def fill_resources(g, sleep, names):
-    """Bag items for the resources that are short: the amount in the top bar opens the game's own list of items."""
+def _amount(t):
+    """'1.6M' / '400.0K' / '286,4M' / '1,000' -> a number, or None."""
+    t = (t or "").strip().upper().replace("O", "0").replace("I", "1").replace("L", "1").replace(" ", "")
+    m = re.search(r"(\d[\d,\.]*)([KMB]?)", t)
+    if not m:
+        return None
+    num, suf = m.group(1), m.group(2)
+    try:
+        if suf:
+            v = float(num.replace(",", "."))
+            return int(v * {"K": 1e3, "M": 1e6, "B": 1e9}[suf])
+        return int(re.sub(r"\D", "", num))
+    except Exception:
+        return None
+
+
+def _need(g, img, unit, short):
+    """How much of each short resource is missing: the cost in the window minus the amount in the top bar.
+    When either cannot be read the whole cost is taken (a little too much from the bag, never too little)."""
+    import smart
+    H, W = img.shape[:2]
+    names = COSTS.get(unit, ())
+    x0, y0 = qm.rel(g, -30, 50, img); x1, y1 = qm.rel(g, 232, 74, img)
+    costs = {}
+    try:
+        boxes = sorted(smart._ocr_boxes(img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)], "train_costs.png", 2.5),
+                       key=lambda b: b[0])
+        vals = [v for v in (_amount(b[4]) for b in boxes) if v]
+        if len(vals) == len(names):
+            costs = dict(zip(names, vals))
+    except Exception:
+        pass
+    out = {}
+    for nm in short:
+        cost = costs.get(nm)
+        have = None
+        try:
+            x = RES_TOP[nm]
+            crop = img[0:int(0.045 * H), int((x - 0.022) * W):int((x + 0.030) * W)]
+            have = _amount(" ".join(smart._ocr_lines(crop, "train_have.png", scale=3.0)))
+        except Exception:
+            pass
+        if cost and have is not None and 0 < cost - have:
+            out[nm] = cost - have
+        elif cost:
+            out[nm] = cost
+        else:
+            out[nm] = 0                                      # unknown: one small pack at a time (see fill_resources)
+        log(f"    train: {nm}: cost {cost}, in the city {have} -> {out[nm]:,} from the bag")
+    return out
+
+
+def _res_rows(g, img, nm):
+    """Rows of the Replenish Resources window that are fully on screen: [{amount, y, name}]."""
+    import smart
+    H, W = img.shape[:2]
+    x0, y0 = qm.rel(g, -165, -110, img); x1, y1 = qm.rel(g, 100, 150, img)
+    X0, Y0 = int(x0 * W), int(y0 * H)
+    k = W / 941.0
+    rows = []
+    for bx1, by1, bx2, by2, txt in smart._ocr_boxes(img[Y0:int(y1 * H), X0:int(x1 * W)], "res_rows.png", 2.0):
+        t = txt.strip()
+        m = re.match(r"^([\dOoIl][\dOoIl,\.]*)\s*(food|wood|stone|gold)\b", t, re.I)
+        if not m or m.group(2).lower() != nm:
+            continue
+        amt = _amount(m.group(1))
+        y = (Y0 + (by1 + by2) / 2.0) / H + 15 * k / H
+        if amt and (0.5 - 100 * k / H) <= y <= (0.5 + 128 * k / H):
+            rows.append({"amount": amt, "y": y, "name": t[:28]})
+    return rows
+
+
+def fill_resources(g, sleep, need, max_items=40):
+    """Bag items for the resources that are short. The amount in the top bar opens the game's own
+    'Replenish Resources' list; the biggest pack that is still needed is used first. need: {resource: amount}."""
     import smart
     from common import close_gem_dialogs
-    done = 0
-    for nm in names:
+    total = 0
+    for nm, want in need.items():
         x = RES_TOP.get(nm)
         if not x:
             continue
         g.click_rel(x, 0.022); sleep(2.5)
         img = g.screenshot()
-        _shot(g, f"train_res_{nm}.png", img)
-        if close_gem_dialogs(g):
-            continue
-        H, W = img.shape[:2]
-        use = [b for b in smart._ocr_boxes(img[:, int(0.55 * W):int(0.78 * W)], "res_use.png", 2.0)
-               if b[4].strip().lower() == "use"]
-        if not use:
-            log(f"    train: bag items for {nm}: no USE button seen (picture kept)")
+        if "replenish" not in qm.window_title(g, img) and "resource" not in qm.window_title(g, img):
+            _shot(g, f"train_res_{nm}.png", img)
+            log(f"    ! train: bag items for {nm}: the Replenish Resources window did not open (picture kept)")
             smart.recover_screen(g)
             continue
-        b = max(use, key=lambda b: b[1])                      # the lowest row on screen = the biggest pack shown
-        g.click_rel((0.55 * W + (b[0] + b[2]) / 2.0) / W, ((b[1] + b[3]) / 2.0) / H); sleep(1.8)
-        _shot(g, f"train_res_{nm}_after.png")
-        close_gem_dialogs(g)
-        done += 1
-        log(f"    train: one bag item of {nm} used")
+        left = int(want) if want else 0
+        one_small = not want
+        used = {}
+        for _ in range(3):                                   # the biggest packs are at the bottom of the list
+            smart._drag(g, *qm.rel(g, -40, 110), *qm.rel(g, -40, -60)); sleep(0.9)
+        sleep(0.6)
+        stuck = 0
+        for step in range(max_items + 12):
+            if sum(used.values()) >= max_items or (left <= 0 and not one_small) or (one_small and used):
+                break
+            if close_gem_dialogs(g):
+                log("    ! train: bag items: a 'spend gems' window appeared - answered NO and stopped")
+                break
+            img = g.screenshot()
+            rows = _res_rows(g, img, nm)
+            if step == 0:
+                _shot(g, f"train_res_{nm}.png", img)
+            fit = [r for r in rows if r["amount"] <= left]
+            pick = max(fit, key=lambda r: r["amount"]) if fit else None
+            if pick is None:
+                before = [r["name"] for r in rows]
+                smart._drag(g, *qm.rel(g, -40, -30), *qm.rel(g, -40, 45), 1.1); sleep(1.2)
+                rows2 = _res_rows(g, g.screenshot(), nm)
+                if [r["name"] for r in rows2] != before:
+                    continue
+                stuck += 1
+                if not rows2 or stuck > 2:
+                    log(f"    train: bag items for {nm}: nothing more to use ({left:,} still missing)")
+                    break
+                pick = min(rows2, key=lambda r: r["amount"])   # the top of the list: the smallest pack covers the rest
+            g.click_rel(qm.rel(g, 162, 0)[0], pick["y"]); sleep(1.5)
+            used[pick["amount"]] = used.get(pick["amount"], 0) + 1
+            left -= pick["amount"]
+        got = sum(a * c for a, c in used.items())
+        total += got
+        log(f"    train: bag items for {nm}: used " + (", ".join(f"{c} x {a:,}" for a, c in sorted(used.items())) or "nothing")
+            + f" ({got:,} {nm})")
+        if "replenish" in qm.window_title(g):
+            qm.close_window(g, sleep)
         smart.recover_screen(g)
-    return done
+    return total
 
 
 def run(g, sleep, mode="default",
@@ -563,6 +665,9 @@ def run(g, sleep, mode="default",
         _shot(g, "train_res_peek.png")
         log(f"  train test: resource window title '{qm.window_title(g)[:50]}'")
         smart.recover_screen(g)
+        return True
+    if test == "fill":                                       # one 1,000-food pack from the bag (the mechanism)
+        log(f"  train test: bag items: {fill_resources(g, sleep, {'food': 1000}):,} food added")
         return True
     if test == "universal":                                  # one small universal speedup on the first busy troop type
         q = qm.scan(g, sleep, force=True, sections=("train",))
