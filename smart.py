@@ -5476,14 +5476,17 @@ def _face_sim(big, tpl):
 
 def _face_match(big):
     """(name, score, runner-up score) of the learned portrait closest to this cell picture."""
-    best, second = (None, -1.0), -1.0
-    for n, vs in _cmd_faces().items():
-        sc = max(_face_sim(big, x) for x in vs)
-        if sc > best[1]:
-            second, best = best[1], (n, sc)
-        elif sc > second:
-            second = sc
-    return best[0], best[1], second
+    sc = sorted(((max(_face_sim(big, x) for x in vs), n) for n, vs in _cmd_faces().items() if vs), reverse=True)
+    if not sc:
+        return None, -1.0, -1.0
+    if sc[0][1] == "?":                                      # an unnamed picture wins only when no named one is close
+        named = [x for x in sc if x[1] != "?"]
+        if named and named[0][0] >= 0.85 and named[0][0] >= sc[0][0] - 0.05:
+            sc = named
+        else:
+            return "?", sc[0][0], (sc[1][0] if len(sc) > 1 else -1.0)
+    rest = [x for x in sc[1:] if x[1] != "?"]
+    return sc[0][1], sc[0][0], (rest[0][0] if rest else -1.0)
 
 
 def _cmd_levels(img, cells):
@@ -5567,7 +5570,7 @@ def _cmd_cells(img):
                 continue
             fx1, fx2 = int((cx - 0.021) * w), int((cx + 0.021) * w)
             fy1, fy2 = int((ry - 0.088) * h), int((ry - 0.018) * h)
-            if fy1 - (fy2 - fy1) // 8 < int(0.150 * h) or ry > 0.915:   # v554: a row half under the list's header or
+            if fy1 - (fy2 - fy1) // 8 < int(0.128 * h) or ry > 0.915:   # v554: a row half under the list's header or
                 continue                                             # its lower edge gives a cut portrait - next screen
             face = img[fy1:fy2, fx1:fx2]
             mx, my = max(1, (fx2 - fx1) // 8), max(1, (fy2 - fy1) // 8)      # the same picture with a margin: 40x40
@@ -5620,7 +5623,7 @@ def _cmd_fast(g, sleep):
             if c["summon"]:
                 continue
             name, sc, sc2 = _face_match(c["big"]) if faces else (None, 0, 0)
-            ok = bool(name) and sc >= 0.90 and sc - sc2 >= 0.06
+            ok = bool(name) and ((sc >= 0.90 and sc - sc2 >= 0.03) or (sc >= 0.80 and sc - sc2 >= 0.05))   # v555
             lvl = c["level"]
             if ok and (name in found or name == "?"):
                 continue
