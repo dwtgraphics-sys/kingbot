@@ -8150,6 +8150,31 @@ def clear_signed_out(why=""):
         pass
 
 
+def _signout_web(sleep, reason, wait):
+    """v416/v541: press Switch Accounts / Sign out in the game's User Center web window (limpcbrowserex.exe),
+    then its confirm button if one comes. True when pressed (the account is then signed out)."""
+    import json as _j, time as _t
+    try:
+        import game_login
+        got = game_login.press_in_web_window(("log out", "logout", "sign out", "switch account"), wait, "sign_out")
+        if not got:
+            return False
+        sleep(2)
+        game_login.press_in_web_window(("confirm", "log out", "logout", "sign out", "ok", "yes"), 6, "sign_out confirm")
+        sleep(6)
+        with open(SIGNED_OUT_FILE, "w", encoding="utf-8") as f:
+            _j.dump({"at": _t.strftime("%Y-%m-%d %H:%M"), "reason": reason}, f)
+        log("  sign_out: the account is signed out (account window) - the bot waits until someone logs in again")
+        try:
+            notify("info", "تم تسجيل الخروج من حساب اللعبة — البوت متوقف حتى تسجّل الدخول من جديد")
+        except Exception:
+            pass
+        return True
+    except Exception as e:
+        log(f"  ! sign_out: account window: {e!r}")
+        return False
+
+
 def sign_out(g, sleep, reason="dashboard"):
     """v258: sign the game account out (Settings > Account > Sign out / Switch account).
     Read by text only; anything that says Delete / Unbind / Remove is never pressed. Every step is saved as a
@@ -8192,6 +8217,11 @@ def sign_out(g, sleep, reason="dashboard"):
         if cand:
             acc = min(cand, key=lambda p: abs(p[0] - 0.335) + abs(p[1] - 0.288))
         g.click_rel(*(acc or (0.358, 0.288))); sleep(3)   # measured 26-11 on the 946x532 window
+        # v541: the Account button opens the User Center in the game's own web window (limpcbrowserex.exe), never in
+        # the game picture. On 4 Dec the bot first waited 10 s for "Switch Accounts" in the game picture, logged a
+        # warning (d57781ad29) and only then found it in the web window - look there first.
+        if _signout_web(sleep, reason, 8):
+            return "done"
         img = g.screenshot()
         _barb_shot(g, "signout_1b_account.png")
         try:                                              # v418: where did the account centre open?
@@ -8224,23 +8254,8 @@ def sign_out(g, sleep, reason="dashboard"):
             log(f"    sign_out: window list failed ({e!r})")
         hit = find(("sign out", "log out", "logout", "signout", "switch account"), img)
     if not hit:                                           # v416: the Account button opens a web window of its own
-        try:
-            import game_login
-            got = game_login.press_in_web_window(("log out", "logout", "sign out", "switch account"), 12, "sign_out")
-            if got:
-                sleep(2)
-                game_login.press_in_web_window(("confirm", "log out", "logout", "sign out", "ok", "yes"), 6, "sign_out confirm")
-                sleep(6)
-                with open(SIGNED_OUT_FILE, "w", encoding="utf-8") as f:
-                    _j.dump({"at": _t.strftime("%Y-%m-%d %H:%M"), "reason": reason}, f)
-                log("  sign_out: the account is signed out (account window) - the bot waits until someone logs in again")
-                try:
-                    notify("info", "تم تسجيل الخروج من حساب اللعبة — البوت متوقف حتى تسجّل الدخول من جديد")
-                except Exception:
-                    pass
-                return "done"
-        except Exception as e:
-            log(f"  ! sign_out: account window: {e!r}")
+        if _signout_web(sleep, reason, 12):
+            return "done"
     if not hit:
         log("  ! sign_out: no Sign out / Switch account button on the Account page - nothing done")
         try:                                              # v407: say what WAS on the page, with its picture

@@ -140,6 +140,9 @@ def find_login_window(max_age=20):
     return _CACHE["hwnd"]
 
 
+BROWSER_EXES = ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "iexplore.exe")
+
+
 def _candidates():
     """Every visible window that could hold the Log In form: windows of limpcbrowserex.exe and non-Unity windows
     titled 'Rise of Kingdoms' (v265: the biggest limpcbrowserex window was a 946x532 host, not the form)."""
@@ -157,7 +160,10 @@ def _candidates():
         buf = ctypes.create_unicode_buffer(n + 1)
         user32.GetWindowTextW(hwnd, buf, n + 1)
         cls = common.window_class(hwnd)
-        if _exe_of(hwnd) == LOGIN_PROC or ("rise of kingdoms" in buf.value.lower() and cls != "UnityWndClass"):
+        exe = _exe_of(hwnd)
+        if exe in BROWSER_EXES:                             # v541: a Chrome tab titled "Rise of Kingdoms" (the game's
+            return True                                     # Facebook page) was read as the account window on 4 Dec
+        if exe == LOGIN_PROC or ("rise of kingdoms" in buf.value.lower() and cls != "UnityWndClass"):
             out.append(hwnd)
         return True
 
