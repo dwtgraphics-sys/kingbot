@@ -5638,7 +5638,7 @@ def _cmd_fast(g, sleep):
             # "46" for a level 60). Same as the confirmed level -> kept. Different -> one tap to check; a misreading the
             # tap disproved is remembered and not checked again.
             if ok and fresh and old.get("owned") and int(old.get("level") or 0):
-                if not lvl or lvl == int(old["level"]) or lvl == old.get("bad"):
+                if not lvl or lvl == int(old["level"]) or lvl in (old.get("bad") or []):
                     lvl = int(old["level"])
                     from_cache = True
                 else:
@@ -5666,9 +5666,12 @@ def _cmd_fast(g, sleep):
                         faces["?"].append(c["face"]); learned = True
                     continue
                 lvl = l2 or lvl or (sheet_lvl if not l2 and c["level"] else 0)
+                bad = list((seen.get(name) or {}).get("bad") or []) if isinstance((seen.get(name) or {}).get("bad"), list) else []
                 seen[name] = {"level": int(lvl or 0), "owned": bool(lvl), "at": now}
-                if l2 and c["level"] and c["level"] != l2:
-                    seen[name]["bad"] = c["level"]
+                if l2 and c["level"] and c["level"] != l2 and c["level"] not in bad:
+                    bad.append(c["level"])
+                if bad:
+                    seen[name]["bad"] = bad[-6:]
             else:
                 known += 1
             if not name or name in found or not lvl:
@@ -5694,11 +5697,11 @@ def _cmd_fast(g, sleep):
         def _moved(a, b):
             """Rows of the picture the list went up between two screenshots (0 when it cannot be told)."""
             try:
-                ga = cv2.cvtColor(a[int(0.50 * h):int(0.90 * h), int(0.01 * w):int(0.205 * w)], cv2.COLOR_BGR2GRAY)
+                ga = cv2.cvtColor(a[int(0.74 * h):int(0.90 * h), int(0.01 * w):int(0.205 * w)], cv2.COLOR_BGR2GRAY)
                 gb = cv2.cvtColor(b[int(0.15 * h):int(0.92 * h), int(0.01 * w):int(0.205 * w)], cv2.COLOR_BGR2GRAY)
                 r = cv2.matchTemplate(gb, ga, cv2.TM_CCOEFF_NORMED)
                 _, mv, _, loc = cv2.minMaxLoc(r)
-                return (0.50 * h - (0.15 * h + loc[1])) / h if mv > 0.6 else 0.0
+                return (0.74 * h - (0.15 * h + loc[1])) / h if mv > 0.55 else 0.0
             except Exception:
                 return 0.0
         want = 4 * 0.1329
