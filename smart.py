@@ -690,36 +690,45 @@ GEM_DBG = {}
 
 
 def _find_gem_icons(g, threshold=0.72):
-    """Gem deposit icons (white hexagon) on the zoomed-out map, as relative points (UI areas ignored)."""
+    """Gem deposit icons (white hexagon) on the zoomed-out map, as relative points (UI areas ignored).
+    v569 (4 Dec, ArchLord): the map of this account zooms out further - the icon is a fifth smaller and scored 0.53,
+    so 25 screens were scanned with deposits on them and nothing was sent. The icon is now looked for at three
+    sizes, with a wider 'white' (the small icon is greyer)."""
     import cv2, numpy as np
     from common import BUILTIN_DIR
-    tpl = cv2.imread(os.path.join(BUILTIN_DIR, "gem_icon.png"))
-    if tpl is None:
+    tpl0 = cv2.imread(os.path.join(BUILTIN_DIR, "gem_icon.png"))
+    if tpl0 is None:
         return []
     img = g.screenshot()
-    scale = g.w / 1897.0
-    if abs(scale - 1) > 0.02:
-        tpl = cv2.resize(tpl, None, fx=scale, fy=scale)
-    m = _white_mask(img).astype(np.float32)
-    t = _white_mask(tpl).astype(np.float32)
-    res = cv2.matchTemplate(m, t, cv2.TM_CCOEFF_NORMED)
-    th, tw = t.shape
+
+    def wm(im):
+        return cv2.inRange(cv2.cvtColor(im, cv2.COLOR_BGR2HSV), (0, 0, 185), (180, 90, 255)).astype(np.float32)
+    m = wm(img)
+    cand, bs, bpos, bsz = [], 0.0, None, (0, 0)
+    for k in (0.8, 0.9, 1.0):
+        sc = k * g.w / 1897.0
+        t = wm(cv2.resize(tpl0, None, fx=sc, fy=sc))
+        th, tw = t.shape
+        res = cv2.matchTemplate(m, t, cv2.TM_CCOEFF_NORMED)
+        if float(res.max()) > bs:
+            bs = float(res.max())
+            by_, bx_ = np.unravel_index(int(res.argmax()), res.shape)
+            bpos, bsz = (int(bx_), int(by_)), (tw, th)
+        ys, xs = np.where(res >= threshold)
+        for x, y in zip(xs, ys):
+            cand.append((float(res[y, x]), (x + tw / 2) / g.w, (y + th / 2) / g.h))
     try:                                                     # v568: the best look-alike of the whole scan is kept
-        bs = float(res.max())
         GEM_DBG["n"] = GEM_DBG.get("n", 0) + 1
         GEM_DBG.setdefault("scores", []).append(round(bs, 2))
-        if bs > GEM_DBG.get("best", 0):
+        if bs > GEM_DBG.get("best", 0) and bpos:
             GEM_DBG["best"] = bs
-            by_, bx_ = np.unravel_index(int(res.argmax()), res.shape)
             im2 = img.copy()
-            cv2.rectangle(im2, (int(bx_) - 4, int(by_) - 4), (int(bx_) + tw + 4, int(by_) + th + 4), (0, 0, 255), 1)
+            cv2.rectangle(im2, (bpos[0] - 4, bpos[1] - 4), (bpos[0] + bsz[0] + 4, bpos[1] + bsz[1] + 4), (0, 0, 255), 1)
             cv2.imwrite(os.path.join(BASE, "claude_out", "gem_best.png"), im2)
     except Exception:
         pass
-    ys, xs = np.where(res >= threshold)
     hits = []
-    for x, y in sorted(zip(xs, ys), key=lambda p: -res[p[1], p[0]]):
-        rx, ry = (x + tw / 2) / g.w, (y + th / 2) / g.h
+    for scv, rx, ry in sorted(cand, reverse=True):
         if rx > 0.93 or ry > 0.85 or ry < 0.08 or (rx < 0.13 and ry < 0.46):
             continue
         if all(abs(rx - hx) > 0.03 or abs(ry - hy) > 0.03 for hx, hy in hits):
