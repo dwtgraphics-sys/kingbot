@@ -884,6 +884,11 @@ def recover_screen(g=None, tries=4):
                         g._click_absolute(((gi[0] + gi[2]) / 2) / W, ((gi[1] + gi[3]) / 2) / H)
                         time.sleep(3)
                         done = True
+                    elif any("calendar" in t for _, t in tl) and any(k in t for _, t in tl for k in ("mightiest", "mobilization", "canyon", "event")):
+                        log("  ! the Events hub was open (its X is not seen, BACK does nothing) - pressing its X corner")   # v558
+                        g._click_absolute(0.755, 0.192)
+                        time.sleep(2.5)
+                        done = True
                     else:
                         log("  ! BACK was pressed 3 times and nothing changed - words on the screen: "
                             + " | ".join(t for _, t in tl if t)[:160])
