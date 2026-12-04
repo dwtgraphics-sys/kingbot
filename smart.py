@@ -5567,8 +5567,8 @@ def _cmd_cells(img):
                 continue
             fx1, fx2 = int((cx - 0.021) * w), int((cx + 0.021) * w)
             fy1, fy2 = int((ry - 0.088) * h), int((ry - 0.018) * h)
-            if fy1 < int(0.095 * h):
-                continue
+            if fy1 - (fy2 - fy1) // 8 < int(0.150 * h) or ry > 0.915:   # v554: a row half under the list's header or
+                continue                                             # its lower edge gives a cut portrait - next screen
             face = img[fy1:fy2, fx1:fx2]
             mx, my = max(1, (fx2 - fx1) // 8), max(1, (fy2 - fy1) // 8)      # the same picture with a margin: 40x40
             big = img[max(0, fy1 - my):fy2 + my, max(0, fx1 - mx):fx2 + mx]
@@ -5602,7 +5602,7 @@ def _cmd_fast(g, sleep):
     ck = str((_cc.CITY.get("profile") or {}).get("name") or "?")
     seen_all = load_json(seen_path, {}) if os.path.isfile(seen_path) else {}
     seen = seen_all.get(ck) if isinstance(seen_all.get(ck), dict) else {}
-    now, skipped = _tm.time(), 0
+    now, skipped, why = _tm.time(), 0, []
     for page in range(16):
         img = g.screenshot()
         h, w = img.shape[:2]
@@ -5637,6 +5637,7 @@ def _cmd_fast(g, sleep):
                 g.click_rel(c["x"], c["y"]); sleep(1.0)
                 taps += 1
                 n2, l2 = _cmd_read_right(g, g.screenshot())
+                why.append(f"p{page} {c['x']:.2f},{c['ry']:.2f} {'face ' + str(name) + ' %.2f/%.2f' % (sc, sc2) if not ok else 'level of ' + str(name)} -> {n2} {l2}")
                 if n2:
                     if not ok or n2 != name:
                         faces.setdefault(n2, [])
@@ -5663,7 +5664,13 @@ def _cmd_fast(g, sleep):
             found[name], levels[name] = av, int(lvl)
             if not from_cache:
                 seen[name] = {"level": int(lvl), "owned": True, "at": now}
-        _drag(g, 0.106, 0.80, 0.106, 0.36); sleep(1.3)        # about three rows up
+        sx_, sy_ = g.to_screen(0.106, 0.80)                  # v554: three rows up, slowly and held at the end - a quick
+        ex_, ey_ = g.to_screen(0.106, 0.40)                  # drag flings the list and rows are jumped over
+        pyautogui.moveTo(sx_, sy_); pyautogui.mouseDown()
+        pyautogui.moveTo(ex_, ey_, duration=1.0); sleep(0.35)
+        pyautogui.mouseUp(); sleep(0.9)
+    if why:
+        log("    commanders (fast) taps: " + " ; ".join(why)[:1800])
     if learned:
         _cmd_faces(save=True)
     try:
