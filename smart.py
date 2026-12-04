@@ -8404,6 +8404,25 @@ _CONDUCT_WORDS = re.compile(r"conduct|c0nduct|behavio|سلوك", re.I)
 _CONDUCT_ZONES = (("at risk", "at_risk"), ("risk", "at_risk"), ("question", "questionable"), ("excellent", "excellent"), ("good", "good"))
 
 
+_DBG_SENT = {}
+
+
+def send_debug_frame(name, img, gap=10800):
+    """v567: a page the bot could not read goes to this server's outbox as <name>.jpg (at most every 3 h per name),
+    so the reader can be fixed on the real picture. Sealed like the screen picture."""
+    try:
+        import cv2, os, time as _tt, control, server_config
+        if img is None or _tt.time() - _DBG_SENT.get(name, 0) < gap:
+            return
+        _DBG_SENT[name] = _tt.time()
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        if ok:
+            folder = os.path.dirname(server_config.path("screen"))
+            control._gh_put_bytes(f"{folder}/{name}.jpg", control._seal_bytes(buf.tobytes()), f"bot: {name} frame")
+    except Exception:
+        pass
+
+
 def read_conduct(g, sleep):
     """URGENT-02: Settings -> the 'Conduct Score' gauge icon -> read the score (0-100), zone and restriction line,
     then close both windows (the Settings page is never left open). Returns the score or None."""
@@ -8412,7 +8431,20 @@ def read_conduct(g, sleep):
     if _queue_cards(g):
         _barb_close(g, sleep)
     g.click_rel(0.030, 0.040); sleep(3)                      # governor avatar -> profile
-    g.click_rel(0.244, 0.910); sleep(3)                      # Settings
+    # v567: the Settings button is found like the sign-out does (gear icon, then its word). On the ArchLord
+    # account (vps-04-c001, 4 Dec) Settings stands at 0.186,0.891 - the fixed point 0.244,0.910 missed it and the
+    # conduct was never read ("Conduct Score icon not found", labels: '28 KM').
+    try:
+        _pimg = g.screenshot()
+        _gear = [p for p in (g.find_image("profile_settings", 0.85, img=_pimg, find_all=True) or []) if p[0] < 0.35 and p[1] > 0.7]
+        _hit = (_gear[0][0], _gear[0][1], "gear icon") if _gear else _ocr_find(_pimg, ("setting",), (0.0, 0.70, 1.0, 1.0))
+    except Exception:
+        _hit = None
+    if _hit:
+        log(f"    conduct: 'Settings' found ({_hit[2]}) at {_hit[0]:.3f},{_hit[1]:.3f}")
+        g.click_rel(_hit[0], _hit[1]); sleep(3)
+    else:
+        g.click_rel(0.244, 0.910); sleep(3)                  # Settings (the old fixed point - last resort)
     score, zone, restrict, raw = None, "", "", ""
     try:
         img = g.screenshot(); h, w = img.shape[:2]
@@ -8437,6 +8469,7 @@ def read_conduct(g, sleep):
             boxes = _ocr_boxes(img[y0:int(0.90 * h), x0:int(0.88 * w)], "settings_icons2.png")
             lab = [b for b in boxes if _CONDUCT_WORDS.search(b[4] or "")]
         if not lab:
+            send_debug_frame("dbg_conduct_settings", img)
             log("    ! conduct: the 'Conduct Score' icon was not found on the Settings page (labels: "
                 + " | ".join(b[4] for b in boxes)[:200] + ")")
             return None
@@ -9219,6 +9252,8 @@ def _kp_from_tiers(img):
     vals = [num(t) for t in txt]
     clean = [is_clean(t) for t in txt]
     log("    kill statistics sheet: " + " | ".join(t.strip() for t in txt)[:300])
+    if sum(1 for t in txt if re.search(r"\d{3}", t)) < 3:          # v567: most rows empty - keep the picture
+        send_debug_frame("dbg_kill_stats", img)
     total = vals[10]
     opts = []
     for i in range(5):
@@ -9450,6 +9485,8 @@ def read_profile(g, sleep):
             if not re.search(r"\d|S", vt):
                 vt = _ocr_bin(crop, "vipb_%s.png" % nm, thr=120, scale=3.0)
             log(f"    VIP OCR {nm}: {vt!r}")
+            if nm == "tight" and not vt.strip():
+                send_debug_frame("dbg_vip_top", img0)
             if re.search(r"VIP|V1P|\d", vt.upper()):
                 break
         vt = vt.upper()
@@ -9502,6 +9539,7 @@ def read_profile(g, sleep):
                     log("    value OCR: " + "; ".join(tries)[:200])
                     return t.split("Points")[-1]
             log("    value OCR failed: " + "; ".join(tries)[:200])
+            send_debug_frame("dbg_profile_page", img)
             return ""
         def upfix(t):
             return " ".join(wd.replace("l", "L") if sum(c.isupper() for c in wd) >= len(wd) - 2 else wd for wd in t.split())
