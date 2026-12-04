@@ -1208,6 +1208,45 @@ except Exception:
     pass
 
 
+CONSOLE_TRY = [0.0]
+
+
+def console_attach(log=None, every=600):
+    """v543 (4 Dec): somebody used the server over Remote Desktop and closed it - Windows then stops drawing the
+    desktop, every picture is black and the bot is blind (the login of a new account never finished). When this
+    session is DISCONNECTED (nobody is looking), it is moved to the server's own console so the desktop is drawn
+    again - the same as 4_move_to_main_screen.bat. A connected Remote Desktop is never touched. True when moved."""
+    if os.name != "nt" or time.time() - CONSOLE_TRY[0] < every:
+        return False
+    CONSOLE_TRY[0] = time.time()
+    try:
+        import ctypes, subprocess
+        from ctypes import wintypes
+        sid = wintypes.DWORD()
+        if not ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid)):
+            return False
+        if ctypes.windll.kernel32.WTSGetActiveConsoleSessionId() == sid.value:
+            return False                                     # already on the console - black for another reason
+        buf, n = ctypes.c_void_p(), wintypes.DWORD()
+        state = None
+        if ctypes.windll.wtsapi32.WTSQuerySessionInformationW(None, sid.value, 8, ctypes.byref(buf), ctypes.byref(n)) and buf:
+            state = ctypes.cast(buf, ctypes.POINTER(ctypes.c_int)).contents.value   # 8 = WTSConnectState
+            ctypes.windll.wtsapi32.WTSFreeMemory(buf)
+        if state != 4:                                       # 4 = WTSDisconnected
+            return False
+        tscon = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "System32", "tscon.exe")
+        r = subprocess.run([tscon, str(sid.value), "/dest:console"], capture_output=True, timeout=30,
+                           creationflags=0x08000000)
+        if log:
+            log(f"  screen: Remote Desktop was closed and the desktop went black - moved the session to the server's "
+                f"own screen (tscon exit {r.returncode})")
+        return r.returncode == 0
+    except Exception as e:
+        if log:
+            log(f"  (screen: moving the session to the console failed: {e!r})")
+        return False
+
+
 def _capture_hung(why="PrintWindow hung"):
     """v375: PrintWindow did not return. It waits for the game's own window thread, and when the game is busy
     (CPU 99 %, a heavy screen) it can wait for ever - the main thread froze right after 'window capture on' and
@@ -1301,6 +1340,11 @@ def window_capture(game):
         if CAPTURE["fails"] >= 3:
             CAPTURE["fails"], CAPTURE["off_until"] = 0, time.time() + 1800
             log("  ! window capture gave empty pictures - screen grab for 30 minutes")
+            try:
+                if console_attach(log):
+                    CAPTURE["off_until"] = 0
+            except Exception:
+                pass
         return None
     CAPTURE["fails"] = 0
     if not CAPTURE["checked"]:

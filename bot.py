@@ -1261,6 +1261,10 @@ def signed_out_wait():
             last_look = time.time()
             try:
                 g = get_game()
+                if g and float(g.screenshot().mean()) < 8:           # v543: a black desktop (Remote Desktop closed)
+                    import common as _cm3
+                    log("  signed out: the game picture is black - nothing can be read")
+                    _cm3.console_attach(log)
                 if g and smart.what_screen(g) in ("city", "map"):
                     smart.clear_signed_out("the game is logged in again")
                     break
@@ -2903,6 +2907,28 @@ def main():
                         log("  paused, but the game shows its Log In window - waiting for the login from the dashboard")
                         login_wait()
                         break
+                    # v543 (4 Dec): a login finished while the bot was paused left the dashboard on "updating the
+                    # data" for ever: nobody looked at the game, so the account was never identified. Paused or not,
+                    # after a login the bot looks (every 2 minutes) and, on the city or the map, reads the governor
+                    # profile once - that is what ends the wait. Nothing else is done while paused.
+                    try:
+                        import control as _pc2, common as _cm2
+                        _h = _pc2.private_hold()
+                        if (_h and _h.get("login_at")) or smart.signed_out():
+                            g = get_game()
+                            if g:
+                                _img = g.screenshot()
+                                if float(_img.mean()) < 8:
+                                    log("  paused after a login: the game picture is black - the account cannot be read yet")
+                                    _cm2.console_attach(log)
+                                elif smart.what_screen(g) in ("city", "map"):
+                                    smart.clear_signed_out("the game is logged in again")
+                                    log("  paused after a login: reading the governor profile once, so the dashboard shows the account")
+                                    smart.read_profile(g, sleep)
+                    except (Stop, NewSettings, SystemExit, pyautogui.FailSafeException):
+                        raise
+                    except Exception as e:
+                        log(f"! account check while paused failed: {e!r}")
                     idle(120, state="paused")
                     n_p += 1
                     # v521: a paused server never looked for updates (the test server sat on v511 for a day and
