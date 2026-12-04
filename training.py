@@ -206,6 +206,30 @@ def _short(g, img, unit):
     return out
 
 
+def _blue_use(g, img, y):
+    """SAFETY: the button of this row is the blue USE of an item that is OWNED. A row that is not owned shows a
+    golden PURCHASE&USE button that costs gems - such a row is never pressed."""
+    import cv2
+    H, W = img.shape[:2]
+    k = W / 941.0
+    cx = int(qm.rel(g, 162, 0, img)[0] * W); cy = int(y * H)
+    box = img[max(0, cy - int(9 * k)):cy + int(9 * k), max(0, cx - int(38 * k)):cx + int(38 * k)]
+    if box.size == 0:
+        return False
+    hsv = cv2.cvtColor(box, cv2.COLOR_BGR2HSV)
+    blue = ((hsv[..., 0] >= 88) & (hsv[..., 0] <= 112) & (hsv[..., 1] > 110)).mean()
+    gold = ((hsv[..., 0] >= 8) & (hsv[..., 0] <= 34) & (hsv[..., 1] > 110)).mean()
+    return bool(blue >= 0.55 and gold < 0.08)
+
+
+def _owned_under(boxes, by1, bx1, k):
+    """The 'Owned: N' line under an item name -> N (0 when the row has none: not owned)."""
+    for cx1, cy1, cx2, cy2, c in boxes:
+        if "owned" in c.lower() and 14 * k < (cy1 - by1) < 46 * k and abs(cx1 - bx1) < 40 * k:
+            return int(re.sub(r"\D", "", c) or 0)
+    return 0
+
+
 def _speed_rows(g, img):
     """Rows of the SPEED UP window that are fully on screen: [{minutes, kind, y, owned, name}]."""
     import smart
@@ -225,15 +249,12 @@ def _speed_rows(g, img):
         rest = m.group(3)
         kind = "training" if "train" in rest else ("other" if re.search(r"build|research|heal", rest) else "universal")
         y = (Y0 + (by1 + by2) / 2.0) / H + 15 * k / H
-        owned = 0
-        for cx1, cy1, cx2, cy2, c in boxes:
-            if "owned" in c.lower() and 0 < (cy1 - by1) < 45 * k * 2.0 / 2.0 + 30:
-                owned = int(re.sub(r"\D", "", c) or 0)
-                break
+        owned = _owned_under(boxes, by1, bx1, k)
         rows.append({"minutes": minutes, "kind": kind, "y": y, "owned": owned, "name": txt.strip()[:34]})
     lo = 0.5 - 70 * k / H
-    hi = 0.5 + 128 * k / H
-    return [r for r in rows if lo <= r["y"] <= hi and r["minutes"] > 0]
+    hi = 0.5 + 118 * k / H
+    # SAFETY: only rows that are owned AND carry the blue USE button (never the golden PURCHASE&USE, which costs gems)
+    return [r for r in rows if lo <= r["y"] <= hi and r["minutes"] > 0 and r["owned"] > 0 and _blue_use(g, img, r["y"])]
 
 
 def _speed_left(g, img):
@@ -333,6 +354,9 @@ def speed_finish(g, sleep, unit, universal=False, max_steps=40, test_one_univers
                 log(f"    speedups: {unit}: no usable speedup left in the bag ({left // 3600} h {left % 3600 // 60} min left)")
                 break
             pick = small
+        if not _blue_use(g, g.screenshot(), pick["y"]):       # SAFETY: checked again right before the press
+            log(f"    speedups: {unit}: the button of '{pick['name']}' is not the blue USE - not pressed")
+            break
         log(f"    speedups: {unit}: {left // 3600}:{left % 3600 // 60:02d}:{left % 60:02d} left - using '{pick['name']}'")
         g.click_rel(qm.rel(g, 162, 0)[0], pick["y"]); sleep(1.8)
         used[pick["minutes"]] = used.get(pick["minutes"], 0) + 1
@@ -558,28 +582,39 @@ def _need(g, img, unit, short):
 
 
 def _res_rows(g, img, nm):
-    """Rows of the Replenish Resources window that are fully on screen: [{amount, y, name}]."""
+    """Rows of the Replenish Resources window that are fully on screen and OWNED: [{amount, y, name, owned}].
+    Also returns whether a row that must be bought with gems is on screen (the owned packs end there)."""
     import smart
     H, W = img.shape[:2]
     x0, y0 = qm.rel(g, -165, -110, img); x1, y1 = qm.rel(g, 100, 150, img)
     X0, Y0 = int(x0 * W), int(y0 * H)
     k = W / 941.0
-    rows = []
-    for bx1, by1, bx2, by2, txt in smart._ocr_boxes(img[Y0:int(y1 * H), X0:int(x1 * W)], "res_rows.png", 2.0):
+    rows, buy, seen = [], False, []
+    boxes = smart._ocr_boxes(img[Y0:int(y1 * H), X0:int(x1 * W)], "res_rows.png", 2.0)
+    for bx1, by1, bx2, by2, txt in boxes:
         t = txt.strip()
-        m = re.match(r"^([\dOoIl][\dOoIl,\.]*)\s*(food|wood|stone|gold)\b", t, re.I)
+        seen.append(t[:24])
+        m = re.match(r"^([\dOoIl][\dOoIl,\. ]*?)\s*(food|wood|stone|gold)\b", t, re.I)
         if not m or m.group(2).lower() != nm:
             continue
-        amt = _amount(m.group(1))
+        amt = _amount(m.group(1).replace(" ", ""))
         y = (Y0 + (by1 + by2) / 2.0) / H + 15 * k / H
-        if amt and (0.5 - 100 * k / H) <= y <= (0.5 + 128 * k / H):
-            rows.append({"amount": amt, "y": y, "name": t[:28]})
-    return rows
+        if not amt or not ((0.5 - 100 * k / H) <= y <= (0.5 + 118 * k / H)):
+            continue
+        owned = _owned_under(boxes, by1, bx1, k)
+        if owned > 0 and _blue_use(g, img, y):
+            rows.append({"amount": amt, "y": y, "name": t[:28], "owned": owned})
+        else:
+            buy = True
+    if not rows:
+        log(f"      (bag list read: {seen[:10]})")
+    return rows, buy
 
 
 def fill_resources(g, sleep, need, max_items=40):
     """Bag items for the resources that are short. The amount in the top bar opens the game's own
-    'Replenish Resources' list; the biggest pack that is still needed is used first. need: {resource: amount}."""
+    'Replenish Resources' list. Only packs the account OWNS are used (blue USE button); the rows further down
+    are sold for gems and are never touched. need: {resource: amount}."""
     import smart
     from common import close_gem_dialogs
     total = 0
@@ -589,7 +624,7 @@ def fill_resources(g, sleep, need, max_items=40):
             continue
         g.click_rel(x, 0.022); sleep(2.5)
         img = g.screenshot()
-        if "replenish" not in qm.window_title(g, img) and "resource" not in qm.window_title(g, img):
+        if "replenish" not in qm.window_title(g, img):
             _shot(g, f"train_res_{nm}.png", img)
             log(f"    ! train: bag items for {nm}: the Replenish Resources window did not open (picture kept)")
             smart.recover_screen(g)
@@ -597,9 +632,16 @@ def fill_resources(g, sleep, need, max_items=40):
         left = int(want) if want else 0
         one_small = not want
         used = {}
-        for _ in range(3):                                   # the biggest packs are at the bottom of the list
-            smart._drag(g, *qm.rel(g, -40, 110), *qm.rel(g, -40, -60)); sleep(0.9)
-        sleep(0.6)
+        _shot(g, f"train_res_{nm}.png", img)
+        rows, buy = _res_rows(g, img, nm)
+        for _ in range(8):                                   # down one row at a time while bigger OWNED packs follow
+            if buy or one_small or not rows or max(r["amount"] for r in rows) >= left:
+                break
+            smart._drag(g, *qm.rel(g, -40, 45), *qm.rel(g, -40, -30), 1.1); sleep(1.2)
+            rows2, buy = _res_rows(g, g.screenshot(), nm)
+            if [r["name"] for r in rows2] == [r["name"] for r in rows]:
+                break
+            rows = rows2
         stuck = 0
         for step in range(max_items + 12):
             if sum(used.values()) >= max_items or (left <= 0 and not one_small) or (one_small and used):
@@ -608,22 +650,25 @@ def fill_resources(g, sleep, need, max_items=40):
                 log("    ! train: bag items: a 'spend gems' window appeared - answered NO and stopped")
                 break
             img = g.screenshot()
-            rows = _res_rows(g, img, nm)
-            if step == 0:
-                _shot(g, f"train_res_{nm}.png", img)
+            if "replenish" not in qm.window_title(g, img):
+                break
+            rows, _buy = _res_rows(g, img, nm)
             fit = [r for r in rows if r["amount"] <= left]
             pick = max(fit, key=lambda r: r["amount"]) if fit else None
             if pick is None:
                 before = [r["name"] for r in rows]
                 smart._drag(g, *qm.rel(g, -40, -30), *qm.rel(g, -40, 45), 1.1); sleep(1.2)
-                rows2 = _res_rows(g, g.screenshot(), nm)
+                rows2, _buy = _res_rows(g, g.screenshot(), nm)
                 if [r["name"] for r in rows2] != before:
                     continue
                 stuck += 1
                 if not rows2 or stuck > 2:
-                    log(f"    train: bag items for {nm}: nothing more to use ({left:,} still missing)")
+                    log(f"    train: bag items for {nm}: nothing more to use ({max(left, 0):,} still missing)")
                     break
                 pick = min(rows2, key=lambda r: r["amount"])   # the top of the list: the smallest pack covers the rest
+                img = g.screenshot()
+            if not _blue_use(g, img, pick["y"]):              # checked again right before the press
+                continue
             g.click_rel(qm.rel(g, 162, 0)[0], pick["y"]); sleep(1.5)
             used[pick["amount"]] = used.get(pick["amount"], 0) + 1
             left -= pick["amount"]
@@ -631,6 +676,8 @@ def fill_resources(g, sleep, need, max_items=40):
         total += got
         log(f"    train: bag items for {nm}: used " + (", ".join(f"{c} x {a:,}" for a, c in sorted(used.items())) or "nothing")
             + f" ({got:,} {nm})")
+        if close_gem_dialogs(g):
+            log("    ! train: bag items: a question window was open at the end - answered NO")
         if "replenish" in qm.window_title(g):
             qm.close_window(g, sleep)
         smart.recover_screen(g)
