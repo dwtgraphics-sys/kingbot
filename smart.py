@@ -3738,14 +3738,26 @@ def _join_by_plus(g, img, max_troops, wanted, quiet, kinds=None, levels=None):
         text = " ".join(t for *_, t in _ocr_boxes_uncached(strip, "jr_row.png", 2.5)).lower()
         mm = _re.search(r"(\d[\d,. ]{2,})\s*/\s*(\d[\d,. ]{4,})", text)
         amount = int(_re.sub(r"\D", "", mm.group(1))) if mm else None
+        if amount is None:                                   # v544: the small 'Rallied Army Capacity a/b' line alone, 4x
+            try:                                             # (4 Dec: three fort rallies were skipped as 'not readable')
+                c2 = img[max(0, int((by - 0.050) * H)):int((by - 0.008) * H), max(0, int((bx - 0.27) * W)):int((bx - 0.015) * W)]
+                t2 = " ".join(t for *_, t in _ocr_boxes_uncached(c2, "jr_cap.png", 4)).lower()
+                m2 = _re.search(r"(\d[\d,. ]{2,}?)\s*[/|\\]\s*(\d[\d,. ]{4,})", t2) or \
+                    _re.search(r"capac\w*\W*(\d{1,3}(?:[,.]\d{3})+)[1l|/ ]{0,3}(\d[,.]\d{3}[,.]\d{3})\b", t2)
+                if m2:
+                    amount = int(_re.sub(r"\D", "", m2.group(1)))
+                else:
+                    log(f"    join_rally: capacity line read as {t2[:70]!r}; row {text[:140]!r}")
+            except Exception as e:
+                log(f"    (join_rally: capacity line not read: {e!r})")
         kind = _rally_kind(text, kinds)                      # v539: the troop queue says which rallies it may join
         if not kind:
             if not quiet:
                 log(f"  - join_rally: a rally this queue does not join - skipped ('{text[:50]}')")
             continue
         if kind == "fort" and levels:
-            ml = _re.search(r"l\s*v\s*[.l]?\s*(\d{1,2})\b|level\s*(\d{1,2})", text)
-            lvl = int(ml.group(1) or ml.group(2)) if ml else None
+            ml = _re.search(r"l\s*v\s*[.li1]?\s*([0-9io]{1,2})\s*barb|level\s*([0-9io]{1,2})", text)   # 'lvi io barbarian' = Lvl 10
+            lvl = int((ml.group(1) or ml.group(2)).replace("i", "1").replace("o", "0")) if ml else None
             if lvl is not None and not (int(levels[0]) <= lvl <= int(levels[1])):
                 if not quiet:
                     log(f"  - join_rally: fort level {lvl} is outside {levels[0]}-{levels[1]} - skipped")
