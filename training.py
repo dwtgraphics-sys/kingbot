@@ -626,7 +626,8 @@ def _storehouse_notice(g, sleep):
     if "notice" not in txt and "proceed" not in txt:
         return False
     if ("storehouse" in txt or "plunder" in txt or "protection" in txt) and "gem" not in txt:
-        g.click_rel(*qm.rel(g, -89, 76)); sleep(1.5)
+        # the bot's click guard answers NO to every question window; this one sentence is answered YES on purpose
+        g._click_absolute(*qm.rel(g, -89, 76)); sleep(1.8)
         return True
     return None
 
