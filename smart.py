@@ -5638,7 +5638,7 @@ def _cmd_fast(g, sleep):
             # "46" for a level 60). Same as the confirmed level -> kept. Different -> one tap to check; a misreading the
             # tap disproved is remembered and not checked again.
             if ok and fresh and old.get("owned") and int(old.get("level") or 0):
-                if not lvl or lvl == int(old["level"]) or lvl in (old.get("bad") or []):
+                if not lvl or lvl == int(old["level"]) or lvl in (old.get("bad") if isinstance(old.get("bad"), list) else [old.get("bad")]):
                     lvl = int(old["level"])
                     from_cache = True
                 else:
