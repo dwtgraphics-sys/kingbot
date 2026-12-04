@@ -5057,7 +5057,7 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
                     if not (use_ap_items and _ap_refill(g, sleep)):
                         log("  attack_barbarians: action points finished" +
                             ("" if use_ap_items else " (reserve AP items are off)") + " - stopping for 1 hour")
-                        BARB_STATE["stop_until"] = _t.time() + 3600; BARB_STATE["need_full"] = True
+                        BARB_STATE["stop_until"] = _t.time() + 3600; BARB_STATE["need_full"] = True; BARB_STATE["go_home"] = bool(BARB_STATE.get("return_no_ap"))
                         _barb_close(g, sleep)
                         return True
                     _card_march(g, sleep, pick)
@@ -5071,7 +5071,7 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
                 if not (use_ap_items and _ap_refill(g, sleep)):
                     log("  attack_barbarians: action points finished" +
                         ("" if use_ap_items else " (reserve AP items are off)") + " - stopping for 1 hour")
-                    BARB_STATE["stop_until"] = _t.time() + 3600; BARB_STATE["need_full"] = True
+                    BARB_STATE["stop_until"] = _t.time() + 3600; BARB_STATE["need_full"] = True; BARB_STATE["go_home"] = bool(BARB_STATE.get("return_no_ap"))
                     _barb_close(g, sleep)
                     return True
                 _popup_march(g, sleep)
@@ -5111,7 +5111,7 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
             if _ap_blocked(g):
                 log("  attack_barbarians: action points finished" +
                     ("" if use_ap_items else " (reserve AP items are off)") + " - stopping for 1 hour")
-                BARB_STATE["stop_until"] = _t.time() + 3600; BARB_STATE["need_full"] = True
+                BARB_STATE["stop_until"] = _t.time() + 3600; BARB_STATE["need_full"] = True; BARB_STATE["go_home"] = bool(BARB_STATE.get("return_no_ap"))
                 recover_screen(g); sleep(1); recover_screen(g)
                 break
             army_out = True
@@ -5145,6 +5145,39 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
 
 
 SMART["attack_barbarians"] = attack_barbarians
+
+
+def chain_barbarians(g, sleep, queues=None, min_level=1, max_level=10, daily_max_on=False, daily_max=100,
+                     use_ap_items=False, min_ap_on=False, min_ap=500, restart_full_ap=False, return_no_ap=False,
+                     strongest_first=False, cluster_km=3, min_chain=2, radius_km=50, aoe_km=1, min_troops_pct=55,
+                     recall_gather=False, wait_in_cluster=True):
+    """v538 (owner, 4 Dec): 'Chain Barbarians' - the army stays on the map and walks from one barbarian to the next
+    instead of going home after each fight. It is the barbarian attack with hold + chain always on and a long run
+    (up to 100 attacks, the 11-minute limit of a run still applies; the next round carries on with the same army).
+    Followed: troop queues, level range, daily limit, action-point items, start at N points, start again when
+    full, return to the city when the points run out. NOT followed yet - the bot takes the nearest barbarian the
+    game's own search gives and has no map of all barbarians: cluster_km, min_chain, radius_km, aoe_km,
+    min_troops_pct, recall_gather, wait_in_cluster."""
+    BARB_STATE["return_no_ap"] = bool(return_no_ap)
+    BARB_STATE["go_home"] = False
+    try:
+        res = attack_barbarians(g, sleep, min_level=min_level, max_level=max_level, hold=True, chain=True, max_attacks=100,
+                                use_ap_items=use_ap_items, queues=queues, per_target=1, strongest_first=strongest_first,
+                                daily_max_on=daily_max_on, daily_max=daily_max, min_ap_on=min_ap_on, min_ap=min_ap,
+                                restart_full_ap=restart_full_ap)
+        if BARB_STATE.get("go_home"):
+            try:
+                n = recall_armies(g, sleep)
+                log(f"  chain_barbarians: action points are out - {n} army(ies) sent home (dashboard)")
+            except Exception as e:
+                log(f"  ! chain_barbarians: the army was not sent home: {e!r}")
+        return res
+    finally:
+        BARB_STATE["return_no_ap"] = False
+        BARB_STATE["go_home"] = False
+
+
+SMART["chain_barbarians"] = chain_barbarians
 
 
 COMMANDER_NAMES = ["Aethelflaed", "Afonso", "Alexander Nevsky", "Alexander the Great", "Alp Arslan", "Amanitore", "Archimedes", "Artemisia", "Arthur Pendragon", "Ashurbanipal", "Attila", "Babur", "Bai Qi", "Baibars", "Belisarius", "Belisarius Prime", "Bertrand du Guesclin", "Bjorn Ironside", "Boudica", "Boudica Prime", "Cao Cao", "Casimir", "Catherine de' Medici", "Centurion", "Chandragupta", "Charlemagne", "Charles Martel", "Cheok Jun-Gyeong", "Choe Yeong", "City Keeper", "Cleopatra", "Constance", "Constantine", "Cyrus the Great", "Diaochan", "Dido", "Dragon Lancer", "Edward", "El Cid", "Eleanor of Aquitaine", "Elizabeth", "Eulji Mundeok", "Flavius Aetius", "Frederick", "Gaius Marius", "Gajah Mada", "Gang Gamchan", "Genghis Khan", "Gilgamesh", "Gonzalo de Cordoba", "Gorgo", "Guan Yu", "Hannibal Barca", "Harald Sigurdsson", "Hayam Wuruk", "Hector", "Henry", "Heraclius", "Hermann", "Hermann Prime", "Honda Tadakatsu", "Huo Qubing", "Imhotep", "Ishida Mitsunari", "Ivar the Boneless", "Jadwiga", "Jan Zizka", "Joan of Arc", "Joan of Arc Prime", "John Hunyadi", "Julius Caesar", "Justinian", "Keira", "Kusunoki Masashige", "Lancelot", "Lapu-Lapu", "Leonidas", "Liu Che", "Lohar", "Lu Bu", "Margaret", "Markswoman", "Mary", "Matilda of Flanders", "Matthias", "Mehmed", "Minamoto no Yoshitsune", "Moctezuma", "Montezuma", "Mulan", "Narses", "Nebuchadnezzar", "Osman", "Pacal", "Pakal", "Pelagius", "Pepin", "Pericles", "Philip", "Pyrrhus", "Qin Shi Huang", "Ragnar Lodbrok", "Ragnar Lodbrok Prime", "Ramesses", "Richard", "Saladin", "Sargon the Great", "Sarka", "Scipio Aemilianus", "Scipio Africanus", "Seondeok", "Shajar al-Durr", "Shapur", "Siyaj K'ak", "Stephen III", "Subutai", "Suleiman", "Sun Tzu", "Sun Tzu Prime", "Takeda Shingen", "Tariq ibn Ziyad", "Theodora", "Thutmose", "Tokugawa Ieyasu", "Tomoe Gozen", "Tomyris", "Torgny", "Trajan", "Vercingetorix", "Wak Chanil Ajaw", "William I", "William Wallace", "Wu Zetian", "Xiang Yu", "Yahya ibn Khalid", "Yi Seong-Gye", "Yi Sun-Sin", "Zeno", "Zenobia", "Zhuge Liang"]

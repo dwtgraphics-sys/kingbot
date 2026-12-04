@@ -92,7 +92,7 @@ START_VER = [0]
 RUN_NOW = [False]        # v150: the dashboard's "run now" button starts a round even while paused
 TASK_NOW = [0.0, ""]     # v154: (started at, task name) - a task that never ends is aborted
 TASK_LIMIT = 900         # v154: one activity may not run longer than 15 minutes
-TASK_LIMITS = {"queue_manager": 1800, "sunset_canyon": 1500, "attack_barbarians": 1500}   # v371: barbarians stop themselves at 11 min    # v244: the queue manager does several jobs (train, build, donate x20 ...) in one task
+TASK_LIMITS = {"queue_manager": 1800, "sunset_canyon": 1500, "attack_barbarians": 1500, "chain_barbarians": 1500}   # v371: barbarians stop themselves at 11 min    # v244: the queue manager does several jobs (train, build, donate x20 ...) in one task
 
 RESTART_CODE = 3  # 3_start_bot.bat restarts the bot when it exits with this code
 
@@ -146,10 +146,10 @@ def rally_probe_watch():
 
 
 MARCH_GROUPS = {"rallies": ("rally_fort", "join_rally"), "gathering": ("gather_gems", "gather"),
-                "barbarians": ("attack_barbarians",)}
+                "barbarians": ("attack_barbarians", "chain_barbarians")}
 
 
-MARCH_ROUTINES = {"rally_fort", "join_rally", "gather_gems", "gather", "attack_barbarians", "hunt_guardians"}
+MARCH_ROUTINES = {"rally_fort", "join_rally", "gather_gems", "gather", "attack_barbarians", "chain_barbarians", "hunt_guardians"}
 DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
@@ -1356,7 +1356,7 @@ BADGE_OF = {"mails": "mail", "read_mail": "mail",
 BADGE_RUN = {}
 
 
-RUN_TASK_OK = ("read_city_hall", "build_new", "rally_fort", "attack_barbarians", "gather", "tavern", "merchant", "alliance_help", "collect_city",
+RUN_TASK_OK = ("read_city_hall", "build_new", "rally_fort", "attack_barbarians", "chain_barbarians", "gather", "tavern", "merchant", "alliance_help", "collect_city",
                "vip_chests", "train_troops", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center", "research", "daily_objectives", "events", "read_commanders")
 NO_GAME_ACTIONS = ("conduct_resume", "purge_characters", "install_obs", "update_now")
 
@@ -2308,7 +2308,7 @@ def _unknown_routine(name):
         pass
 
 
-FIELD_TASKS = {"gather", "gather_gems", "rally_fort", "join_rally", "attack_barbarians", "hunt_guardians", "scout"}
+FIELD_TASKS = {"gather", "gather_gems", "rally_fort", "join_rally", "attack_barbarians", "chain_barbarians", "hunt_guardians", "scout"}
 CONDUCT_LOGGED = [0.0]
 
 
@@ -2631,7 +2631,7 @@ def one_round(settings):
                 log(f"  {name}: next time in {wait_min:.0f} minutes")
             if not ok:
                 break
-            if name in ("gather", "gather_gems", "attack_barbarians", "rally_fort", "join_rally"):
+            if name in ("gather", "gather_gems", "attack_barbarians", "chain_barbarians", "rally_fort", "join_rally"):
                 try:                                         # v401: an army left or came back - the dashboard list follows
                     recover_screen(g)
                     smart.marches_auto(g, sleep)
