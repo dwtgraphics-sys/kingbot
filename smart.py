@@ -3027,7 +3027,7 @@ def train_troops_new(g, sleep, explore=False, mode="default",
                      cav_on=True, cav_units=1000, cav_upgrade=False, cav_tier=1,
                      arch_on=True, arch_units=1000, arch_upgrade=False, arch_tier=1,
                      siege_on=True, siege_units=1000, siege_upgrade=False, siege_tier=1,
-                     use_res_items=False, use_speedups=False, universal_speedups=False, only=None):
+                     use_res_items=False, use_speedups=False, universal_speedups=False, only=None, test=None):
     """v574: the Train Troops task (training.py) - every troop type has its own switch, batch size and tier."""
     import training
     if explore:
@@ -3038,7 +3038,7 @@ def train_troops_new(g, sleep, explore=False, mode="default",
                         arch_on=arch_on, arch_units=arch_units, arch_upgrade=arch_upgrade, arch_tier=arch_tier,
                         siege_on=siege_on, siege_units=siege_units, siege_upgrade=siege_upgrade, siege_tier=siege_tier,
                         use_res_items=use_res_items, use_speedups=use_speedups,
-                        universal_speedups=universal_speedups, only=only)
+                        universal_speedups=universal_speedups, only=only, test=test)
 
 
 SMART["train_troops"] = train_troops_new

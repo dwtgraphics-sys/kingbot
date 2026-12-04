@@ -271,7 +271,7 @@ def _bulk(g, img, y):
     return int(m.group(1).replace(",", "")) if m else 0
 
 
-def speed_finish(g, sleep, unit, universal=False, max_steps=16):
+def speed_finish(g, sleep, unit, universal=False, max_steps=40, test_one_universal=False):
     """The SPEED UP window is open: finish the running queue with speedup ITEMS (never gems).
     Biggest item that still fits first; the game's own 'xN' button uses several of one item at once.
     Nothing is used while the time left cannot be read. Returns what was used: {minutes: count}."""
@@ -290,7 +290,10 @@ def speed_finish(g, sleep, unit, universal=False, max_steps=16):
         smart._drag(g, *qm.rel(g, -40, 110), *qm.rel(g, -40, -60)); sleep(0.9)
     sleep(0.8)
     stuck = 0
+    no_training = False
     for step in range(max_steps):
+        if test_one_universal and used:
+            break
         if close_gem_dialogs(g):
             log("    ! speedups: a 'spend gems' window appeared - answered NO and stopped")
             break
@@ -304,10 +307,13 @@ def speed_finish(g, sleep, unit, universal=False, max_steps=16):
             log(f"    speedups: {unit}: the time left could not be read - nothing more is used")
             break
         allrows = _speed_rows(g, img)
-        rows = [r for r in allrows if r["kind"] == "training" or (universal and r["kind"] == "universal")]
+        kinds = ("universal",) if test_one_universal else (("training", "universal") if (universal and no_training) else ("training",))
+        rows = [r for r in allrows if r["kind"] in kinds]
         _shot(g, f"train_sp_{unit}_{step}a.png", img)
         fit = [r for r in rows if r["minutes"] * 60 <= left]
         pick = max(fit, key=lambda r: r["minutes"]) if fit else None
+        if test_one_universal and fit:
+            pick = min(fit, key=lambda r: r["minutes"]) if any(r["minutes"] <= 5 for r in fit) else None
         if pick is None:
             before = [r["name"] for r in allrows]
             smart._drag(g, *qm.rel(g, -40, -40), *qm.rel(g, -40, 110)); sleep(1.2)     # smaller items are higher up
@@ -317,6 +323,13 @@ def speed_finish(g, sleep, unit, universal=False, max_steps=16):
             stuck += 1                                       # the top of the list: finish with the smallest item
             small = min(rows, key=lambda r: r["minutes"]) if rows else None
             if small is None or stuck > 2:
+                if universal and not no_training and not test_one_universal:
+                    no_training = True                       # the owner allowed universal speedups: second pass with them
+                    stuck = 0
+                    log(f"    speedups: {unit}: no training speedup can be used - universal speedups now")
+                    for _ in range(3):
+                        smart._drag(g, *qm.rel(g, -40, 110), *qm.rel(g, -40, -60)); sleep(0.9)
+                    continue
                 log(f"    speedups: {unit}: no usable speedup left in the bag ({left // 3600} h {left % 3600 // 60} min left)")
                 break
             pick = small
@@ -330,7 +343,7 @@ def speed_finish(g, sleep, unit, universal=False, max_steps=16):
             break
         n = _bulk(g, img2, pick["y"])
         left2 = _speed_left(g, img2)
-        if n >= 1 and left2 is not None and n * pick["minutes"] * 60 <= left2 + 30:
+        if n >= 1 and not test_one_universal and left2 is not None and n * pick["minutes"] * 60 <= left2 + 30:
             g.click_rel(qm.rel(g, 70, 0)[0], pick["y"]); sleep(2.0)
             used[pick["minutes"]] += n
             log(f"    speedups: {unit}: the game's x{n} button used")
@@ -346,7 +359,7 @@ def speed_finish(g, sleep, unit, universal=False, max_steps=16):
     return {"used": used, "finished": gone, "minutes": total}
 
 
-def _speed_unit(g, sleep, unit, universal):
+def _speed_unit(g, sleep, unit, universal, test_one_universal=False):
     """A busy troop building: its row -> the speedup button -> finish with items. Returns speed_finish's result."""
     import smart
     for attempt in range(2):
@@ -365,7 +378,7 @@ def _speed_unit(g, sleep, unit, universal):
         if spot:
             g.click_rel(*spot); sleep(2.5)
             if "speed" in qm.window_title(g):
-                res = speed_finish(g, sleep, unit, universal)
+                res = speed_finish(g, sleep, unit, universal, test_one_universal=test_one_universal)
                 smart.recover_screen(g)
                 return res
         smart.recover_screen(g)
@@ -479,7 +492,7 @@ def run(g, sleep, mode="default",
         cav_on=True, cav_units=1000, cav_upgrade=False, cav_tier=1,
         arch_on=True, arch_units=1000, arch_upgrade=False, arch_tier=1,
         siege_on=True, siege_units=1000, siege_upgrade=False, siege_tier=1,
-        use_res_items=False, use_speedups=False, universal_speedups=False, only=None, **_ignored):
+        use_res_items=False, use_speedups=False, universal_speedups=False, only=None, test=None, **_ignored):
     """Train Troops. Per troop type: on/off, batch size, 'upgrade low tier first', tier (Advanced mode)."""
     import smart
     def num(v, d):
@@ -497,6 +510,22 @@ def run(g, sleep, mode="default",
         log("  ! train: not in the city view")
         return True
     report = {}
+    if test == "peek_res":                                   # photographs the game's list of bag items for food
+        g.click_rel(RES_TOP["food"], 0.022); sleep(2.5)
+        _shot(g, "train_res_peek.png")
+        log(f"  train test: resource window title '{qm.window_title(g)[:50]}'")
+        smart.recover_screen(g)
+        return True
+    if test == "universal":                                  # one small universal speedup on the first busy troop type
+        q = qm.scan(g, sleep, force=True, sections=("train",))
+        busy = next((r["unit"] for r in (q or {}).get("train") or [] if r.get("unit") in cfg and r["state"] == "busy"), None)
+        if busy:
+            sp = _speed_unit(g, sleep, busy, True, test_one_universal=True)
+            log(f"  train test: universal speedup on {busy}: {sp and sp['used']}")
+        else:
+            log("  train test: no busy troop type to try a universal speedup on")
+        smart.recover_screen(g)
+        return True
     if time.time() < qm.TRAIN_NORES["until"] and not use_res_items:
         log("  - train: skipped - not enough resources last time, next try after "
             + time.strftime("%H:%M", time.localtime(qm.TRAIN_NORES["until"])))
