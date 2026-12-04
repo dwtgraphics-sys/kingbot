@@ -3746,8 +3746,10 @@ def _join_by_plus(g, img, max_troops, wanted, quiet, kinds=None, levels=None):
                     _re.search(r"capac\w*\W*(\d{1,3}(?:[,.]\d{3})+)[1l|/ ]{0,3}(\d[,.]\d{3}[,.]\d{3})\b", t2)
                 if m2:
                     amount = int(_re.sub(r"\D", "", m2.group(1)))
-                else:
-                    log(f"    join_rally: capacity line read as {t2[:70]!r}; row {text[:140]!r}")
+                else:                                        # v547: the OCR drops the white numbers of that line -
+                    amount = _rally_count(img, bx - 0.002, by - 0.062)   # the digit reader of the fort rows reads them
+                    if amount is None:
+                        log(f"    join_rally: capacity line read as {t2[:70]!r}; row {text[:140]!r}")
             except Exception as e:
                 log(f"    (join_rally: capacity line not read: {e!r})")
         kind = _rally_kind(text, kinds)                      # v539: the troop queue says which rallies it may join
