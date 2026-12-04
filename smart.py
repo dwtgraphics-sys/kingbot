@@ -1017,6 +1017,12 @@ def gather_gems(g, sleep, max_armies=4, day_limit=1200, max_level=0, search_radi
         if limit > 0 and _gems_collected_today() >= limit:
             log(f"  gather_gems: daily limit of {limit:,} gems reached - stopping")
             break
+        if pans in (0, 1) and steps <= 3:                    # v565: what the zoomed-out map looks like (no deposit was
+            try:                                             # seen on 25 screens while one stood next to the city)
+                import cv2
+                cv2.imwrite(os.path.join(BASE, "claude_out", "gem_scan%d.png" % pans), g.screenshot())
+            except Exception:
+                pass
         hits = [h for h in _find_gem_icons(g)
                 if all(abs(h[0] - t[0]) > 0.04 or abs(h[1] - t[1]) > 0.04 for t in tried)]
         if hits:
