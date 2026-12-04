@@ -5486,71 +5486,103 @@ def _face_match(big):
     return best[0], best[1], second
 
 
-def _cmd_cells(img):
-    """v550: the visible cells of the 3-column commander list from ONE read of the strip: the level number under each
-    owned portrait and the 'Summon' label under the others give the rows. -> [{x, y, box, face, level, summon}]
-    (x, y = where to tap; level 0 = not read), or [] when the strip was not read (the old tap-everything way runs)."""
+def _cmd_levels(img, cells):
+    """Level numbers of the owned cells, read in one go: every small white number is cut out, drawn large and black
+    after the letters 'Lv' on its own line of a sheet, and the sheet is read once. Fills cell['level']."""
     import cv2, numpy as np
     h, w = img.shape[:2]
-    X2 = int(0.215 * w)
+    own = [c for c in cells if not c["summon"]]
+    if not own:
+        return
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    LH, lines = 170, []
+    for c in own:
+        cx, cy = int(c["x"] * w), int(c["ry"] * h)
+        x1, x2, y1, y2 = cx - int(0.016 * w), cx + int(0.016 * w), cy - int(0.017 * h), cy + int(0.017 * h)
+        m0 = ((hsv[y1:y2, x1:x2, 1] < 60) & (hsv[y1:y2, x1:x2, 2] > 205)).astype(np.uint8)
+        n_, lab_, st_, _c = cv2.connectedComponentsWithStats(m0)
+        m = np.zeros_like(m0)
+        for q in range(1, n_):                               # digits only: the frame's white lines and sparks go
+            bx_, by_, bw_, bh_, ba_ = st_[q]
+            if 0.011 * h <= bh_ <= 0.026 * h and 0.003 * w <= bw_ <= 0.012 * w and ba_ >= 0.35 * bw_ * bh_ \
+                    and abs(by_ + bh_ / 2 - (y2 - y1) / 2) < 0.009 * h:
+                m[lab_ == q] = 255
+        big = cv2.resize(m, None, fx=9, fy=9, interpolation=cv2.INTER_CUBIC)
+        big = cv2.GaussianBlur(big, (7, 7), 0)
+        line = np.full((LH, 520), 255, np.uint8)
+        cv2.putText(line, "Lv", (20, 115), cv2.FONT_HERSHEY_SIMPLEX, 2.6, 0, 6, cv2.LINE_AA)
+        bh, bw = big.shape[:2]
+        y0 = (LH - bh) // 2
+        if y0 >= 0 and 170 + bw < 520:
+            line[y0:y0 + bh, 170:170 + bw] = 255 - big
+        lines.append(line)
+    sheet = cv2.cvtColor(np.vstack(lines), cv2.COLOR_GRAY2BGR)
     try:
-        boxes = _ocr_boxes_uncached(img[:, :X2], "cmdlist_ocr.png", 3.0)
+        boxes = _ocr_boxes_uncached(sheet, "cmdlv_sheet.png", 1.0)
     except Exception:
-        return []
-    nums, summ = [], []
+        return
+    tr = str.maketrans("OoQDlI|SsBZzGb", "00001115582266")
     for x1, y1, x2, y2, t in boxes:
-        cx, cy = (x1 + x2) / 2 / w, (y1 + y2) / 2 / h
-        if cy < 0.15 or cy > 0.97:
+        k = int(((y1 + y2) / 2) // LH)
+        if not (0 <= k < len(own)):
             continue
-        tt = t.strip().replace("O", "0").replace("o", "0").replace("l", "1").replace("I", "1")
-        if re.fullmatch(r"\d{1,2}", tt) and 1 <= int(tt) <= 60:
-            nums.append((cx, cy, int(tt)))
-        elif re.search(r"summ|umm0n|ummon", t, re.I):
-            summ.append((cx, cy))
-    anchors = sorted([c[1] for c in nums] + [c[1] for c in summ])
-    if len(nums) + len(summ) < 3:
-        log(f"    commander list read: {len(nums)} level number(s), {len(summ)} 'Summon' - words: "
-            + " | ".join(f"{t}@{(x1 + x2) / 2 / w:.2f},{(y1 + y2) / 2 / h:.2f}" for x1, y1, x2, y2, t in boxes)[:500])
-    if not anchors:
+        d = re.sub(r"^\s*[Ll1I|]\s*[vVyY]\s*", "", t.strip())
+        d = re.sub(r"[^0-9]", "", d.translate(tr))
+        if d and 1 <= int(d[:2]) <= 60 and not own[k]["level"]:
+            own[k]["level"] = int(d[:2])
+
+
+def _cmd_cells(img):
+    """v552: the visible cells of the 3-column commander list, found by colour (the reader does not see the small
+    level numbers or 'Summon'): the row pitch is fixed, the offset is where the white numbers / yellow 'Summon'
+    labels line up best. -> [{x, y, ry, box, face, big, level, summon}] (x, y = where to tap; level 0 = not read)."""
+    import cv2, numpy as np
+    h, w = img.shape[:2]
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    yel = ((hsv[..., 0] >= 14) & (hsv[..., 0] <= 32) & (hsv[..., 1] > 120) & (hsv[..., 2] > 200)).astype(np.float32)
+    wht = ((hsv[..., 1] < 50) & (hsv[..., 2] > 215)).astype(np.float32)
+    pitch, k = 0.1329 * h, np.ones(max(3, int(0.017 * h))) / max(3, int(0.017 * h))
+    P = []
+    for cx in CMD_COLS:
+        xc = int(cx * w)
+        P.append((np.convolve(yel[:, xc - int(0.02 * w):xc + int(0.02 * w)].mean(axis=1), k, "same"),
+                  np.convolve(wht[:, xc - int(0.011 * w):xc + int(0.011 * w)].mean(axis=1), k, "same")))
+    best = (0.0, None)
+    for p in range(int(0.20 * h), int(0.20 * h + pitch)):
+        sc, y = 0.0, float(p)
+        while y < 0.955 * h:
+            sc += sum(max(float(a[int(y)]), 2.5 * float(b[int(y)])) for a, b in P)
+            y += pitch
+        if sc > best[0]:
+            best = (sc, p)
+    if best[1] is None or best[0] < 1.0:
         return []
-    rows = []
-    for y in anchors:
-        if not rows or y - rows[-1][-1] > 0.05:
-            rows.append([y])
-        else:
-            rows[-1].append(y)
-    rows = [sum(r) / len(r) for r in rows]
-    gaps = [b - a for a, b in zip(rows, rows[1:]) if 0.10 < b - a < 0.17]
-    pitch = sorted(gaps)[len(gaps) // 2] if gaps else 0.1325
-    full, y = [], rows[0]
-    while y - pitch > 0.19:
-        y -= pitch
-    while y < 0.955:                                         # every row of the grid, also one the read missed
-        near = [r for r in rows if abs(r - y) < 0.04]
-        full.append(near[0] if near else y)
-        y = full[-1] + pitch
-    out = []
-    for ry in full:
-        if ry < 0.20:
-            continue
-        for cx in CMD_COLS:
-            lv = next((n for (x, y2, n) in nums if abs(x - cx) < 0.03 and abs(y2 - ry) < 0.04), 0)
-            sm = any(abs(x - cx) < 0.035 and abs(y2 - ry) < 0.04 for (x, y2) in summ)
+    out, y = [], float(best[1])
+    while y < 0.955 * h:
+        ry = y / h
+        for ci, cx in enumerate(CMD_COLS):
+            a, b = float(P[ci][0][int(y)]), float(P[ci][1][int(y)])
+            sm = a > 0.45
+            if not sm and b < 0.09:                          # neither a number nor a label: no tile here
+                continue
             fx1, fx2 = int((cx - 0.021) * w), int((cx + 0.021) * w)
             fy1, fy2 = int((ry - 0.088) * h), int((ry - 0.018) * h)
-            face = img[max(0, fy1):fy2, max(0, fx1):fx2]
-            if face.size == 0 or fy1 < int(0.095 * h):
+            if fy1 < int(0.095 * h):
                 continue
+            face = img[fy1:fy2, fx1:fx2]
             mx, my = max(1, (fx2 - fx1) // 8), max(1, (fy2 - fy1) // 8)      # the same picture with a margin: 40x40
             big = img[max(0, fy1 - my):fy2 + my, max(0, fx1 - mx):fx2 + mx]
-            if not lv and not sm:                            # nothing read under it: a tile only if it is colourful
-                hsv = cv2.cvtColor(face, cv2.COLOR_BGR2HSV)
-                if float(((hsv[..., 1] > 90) & (hsv[..., 2] > 110)).mean()) < 0.25:
-                    continue
-            th = cv2.resize(face, (32, 32), interpolation=cv2.INTER_AREA)
-            out.append({"x": cx, "y": ry - 0.05, "level": lv, "summon": sm, "face": th,
+            if face.size == 0 or big.size == 0:
+                continue
+            out.append({"x": cx, "y": ry - 0.05, "ry": ry, "level": 0, "summon": sm,
+                        "face": cv2.resize(face, (32, 32), interpolation=cv2.INTER_AREA),
                         "big": cv2.resize(big, (40, 40), interpolation=cv2.INTER_AREA),
                         "box": (int((cx - 0.03) * w), int((ry - 0.10) * h), int((cx + 0.03) * w), int((ry + 0.015) * h))})
+        y += pitch
+    try:
+        _cmd_levels(img, out)
+    except Exception as e:
+        log(f"    (commander levels sheet failed: {e!r})")
     return out
 
 
@@ -5570,8 +5602,11 @@ def _cmd_fast(g, sleep):
             break                                            # the list did not move: its end
         prev = strip
         cells = _cmd_cells(img)
-        if page == 0 and len([c for c in cells if c["level"] or c["summon"]]) < 3:
-            return None
+        if page == 0:
+            log(f"    commander list: {len(cells)} cell(s) on the first screen, {len([c for c in cells if c['summon']])} not recruited, "
+                f"{len([c for c in cells if c['level']])} level(s) read from the sheet")
+            if len(cells) < 3:
+                return None
         for c in cells:
             if c["summon"]:
                 continue
