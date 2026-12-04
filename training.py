@@ -268,12 +268,21 @@ def _bulk(g, img, y):
 def speed_finish(g, sleep, unit, universal=False, max_steps=16):
     """The SPEED UP window is open: finish the running queue with speedup ITEMS (never gems).
     Biggest item that still fits first; the game's own 'xN' button uses several of one item at once.
-    Returns {minutes: count} of what was used and whether the queue finished."""
+    Nothing is used while the time left cannot be read. Returns what was used: {minutes: count}."""
     import smart
     from common import close_gem_dialogs
-    used, finished = {}, False
+    used, gone = {}, False
+    def left_now(img):
+        v = _speed_left(g, img)
+        for _ in range(3):
+            if v is not None:
+                break
+            sleep(1.2)                                       # a game banner sometimes covers the timer for a moment
+            v = _speed_left(g, g.screenshot())
+        return v
     for _ in range(3):                                       # the biggest items are at the bottom of the list
         smart._drag(g, *qm.rel(g, -40, 110), *qm.rel(g, -40, -60)); sleep(0.9)
+    sleep(0.8)
     stuck = 0
     for step in range(max_steps):
         if close_gem_dialogs(g):
@@ -281,46 +290,54 @@ def speed_finish(g, sleep, unit, universal=False, max_steps=16):
             break
         img = g.screenshot()
         if "speed" not in qm.window_title(g, img):
-            finished = True
+            gone = True
             break
-        left = _speed_left(g, img)
-        rows = [r for r in _speed_rows(g, img) if r["kind"] == "training" or (universal and r["kind"] == "universal")]
-        if step == 0:
-            _shot(g, f"train_speed_{unit}.png", img)
-        fit = [r for r in rows if left is None or r["minutes"] * 60 <= left]
+        left = left_now(img)
+        if left is None:
+            _shot(g, f"train_sp_{unit}_noleft.png", img)
+            log(f"    speedups: {unit}: the time left could not be read - nothing more is used")
+            break
+        allrows = _speed_rows(g, img)
+        rows = [r for r in allrows if r["kind"] == "training" or (universal and r["kind"] == "universal")]
+        _shot(g, f"train_sp_{unit}_{step}a.png", img)
+        fit = [r for r in rows if r["minutes"] * 60 <= left]
         pick = max(fit, key=lambda r: r["minutes"]) if fit else None
         if pick is None:
-            before = [r["name"] for r in _speed_rows(g, img)]
-            smart._drag(g, *qm.rel(g, -40, -40), *qm.rel(g, -40, 110)); sleep(1.0)     # smaller items are higher up
+            before = [r["name"] for r in allrows]
+            smart._drag(g, *qm.rel(g, -40, -40), *qm.rel(g, -40, 110)); sleep(1.2)     # smaller items are higher up
             after = [r["name"] for r in _speed_rows(g, g.screenshot())]
-            if after == before:                              # the top of the list: finish with the smallest item
-                stuck += 1
-                small = min(rows, key=lambda r: r["minutes"]) if rows else None
-                if small is None or stuck > 2:
-                    log(f"    speedups: {unit}: no usable speedup left in the bag (time left {left})")
-                    break
-                pick = small
-            else:
+            if after != before:
                 continue
-        g.click_rel(*qm.rel(g, 162, 0)[:1], pick["y"]); sleep(1.8)
+            stuck += 1                                       # the top of the list: finish with the smallest item
+            small = min(rows, key=lambda r: r["minutes"]) if rows else None
+            if small is None or stuck > 2:
+                log(f"    speedups: {unit}: no usable speedup left in the bag ({left // 3600} h {left % 3600 // 60} min left)")
+                break
+            pick = small
+        log(f"    speedups: {unit}: {left // 3600}:{left % 3600 // 60:02d}:{left % 60:02d} left - using '{pick['name']}'")
+        g.click_rel(qm.rel(g, 162, 0)[0], pick["y"]); sleep(1.8)
         used[pick["minutes"]] = used.get(pick["minutes"], 0) + 1
         img2 = g.screenshot()
+        _shot(g, f"train_sp_{unit}_{step}b.png", img2)
         if "speed" not in qm.window_title(g, img2):
-            finished = True
+            gone = True
             break
         n = _bulk(g, img2, pick["y"])
         left2 = _speed_left(g, img2)
-        if n >= 1 and (left2 is None or n * pick["minutes"] * 60 <= left2 + 30):
-            g.click_rel(*qm.rel(g, 70, 0)[:1], pick["y"]); sleep(2.0)
+        if n >= 1 and left2 is not None and n * pick["minutes"] * 60 <= left2 + 30:
+            g.click_rel(qm.rel(g, 70, 0)[0], pick["y"]); sleep(2.0)
             used[pick["minutes"]] += n
+            log(f"    speedups: {unit}: the game's x{n} button used")
     else:
         log(f"    speedups: {unit}: stopped after {max_steps} steps")
-    if not finished and "speed" in qm.window_title(g):
+    if close_gem_dialogs(g):
+        log("    ! speedups: a question window was open at the end - answered NO")
+    if not gone and "speed" in qm.window_title(g):
         qm.close_window(g, sleep)
     total = sum(m * c for m, c in used.items())
     log(f"    speedups: {unit}: used " + (", ".join(f"{c} x {m} min" for m, c in sorted(used.items())) or "nothing")
-        + f" ({total // 60} h {total % 60} min)" + (" - finished" if finished else " - not finished"))
-    return {"used": used, "finished": finished, "minutes": total}
+        + f" ({total // 60} h {total % 60} min)")
+    return {"used": used, "finished": gone, "minutes": total}
 
 
 def _speed_unit(g, sleep, unit, universal):
@@ -348,6 +365,18 @@ def _speed_unit(g, sleep, unit, universal):
         smart.recover_screen(g)
     log(f"    ! speedups: {unit}: the speed-up window did not open")
     return None
+
+
+SPEED_USED = []
+
+
+def _is_free(g, sleep, unit):
+    """The Queue Overview says this troop row is idle / completed (read again, never guessed)."""
+    import smart
+    smart.recover_screen(g)
+    q = qm.scan(g, sleep, force=True, sections=("train",))
+    r = next((x for x in (q or {}).get("train") or [] if x.get("unit") == unit), None)
+    return bool(r and r["state"] in ("idle", "done"))
 
 
 def _train_one(g, sleep, unit, mode, tier, units, upgrade, use_res_items):
@@ -494,7 +523,8 @@ def run(g, sleep, mode="default",
                 report[unit] = "still training"
                 continue
             sp = _speed_unit(g, sleep, unit, universal_speedups)
-            if not sp or not sp["finished"]:
+            SPEED_USED.append((unit, dict(sp["used"]) if sp else {}))
+            if not sp or not _is_free(g, sleep, unit):
                 report[unit] = "still training (speedups: " + (f"{sp['minutes']} min used" if sp else "window not opened") + ")"
                 continue
             notes.append(f"finished the running batch with {sum(sp['used'].values())} speedup(s)")
@@ -517,9 +547,10 @@ def run(g, sleep, mode="default",
         if use_speedups:
             sp = _speed_unit(g, sleep, unit, universal_speedups)
             if sp:
-                notes.append(f"{sum(sp['used'].values())} speedup(s), " + ("finished" if sp["finished"] else "not finished"))
-                if sp["finished"]:
-                    sleep(2.0)
+                SPEED_USED.append((unit, dict(sp["used"])))
+                free = _is_free(g, sleep, unit)
+                notes.append(f"{sum(sp['used'].values())} speedup(s), " + ("finished" if free else "not finished"))
+                if free:
                     qm.collect_trained(g, sleep)
         report[unit] = "; ".join(notes)
     try:
@@ -528,4 +559,11 @@ def run(g, sleep, mode="default",
         pass
     LAST_RUN.clear(); LAST_RUN.update(report)
     log("  train: " + " | ".join(f"{u}: {t}" for u, t in report.items()))
+    if SPEED_USED:
+        tot = {}
+        for _u, d in SPEED_USED:
+            for m, c in d.items():
+                tot[m] = tot.get(m, 0) + c
+        log("  train: speedups used this run: " + (", ".join(f"{c} x {m} min" for m, c in sorted(tot.items())) or "none"))
+        del SPEED_USED[:]
     return True
