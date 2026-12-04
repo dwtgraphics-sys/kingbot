@@ -878,6 +878,12 @@ def recover_screen(g=None, tries=4):
                         g._click_absolute(((en[0] + en[2]) / 2) / W, ((en[1] + en[3]) / 2) / H)
                         time.sleep(4)
                         done = True
+                    elif next((b for b, t in tl if t.replace(" ", "") in ("gotit!", "gotit")), None):
+                        gi = next(b for b, t in tl if t.replace(" ", "") in ("gotit!", "gotit"))   # v546: an event's intro
+                        log("  ! an event's intro page was open (GOT IT!) - pressing GOT IT")      # card inside the Events hub
+                        g._click_absolute(((gi[0] + gi[2]) / 2) / W, ((gi[1] + gi[3]) / 2) / H)
+                        time.sleep(3)
+                        done = True
                     else:
                         log("  ! BACK was pressed 3 times and nothing changed - words on the screen: "
                             + " | ".join(t for _, t in tl if t)[:160])
