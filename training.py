@@ -611,6 +611,26 @@ def _res_rows(g, img, nm):
     return rows, buy
 
 
+def _storehouse_notice(g, sleep):
+    """After USE the game may ask: 'Your total resources will exceed your Storehouse's protection capacity ...
+    Proceed?' - no gems are involved; the owner allowed bag resources, so YES. Any other question is left alone.
+    Returns True (answered YES), False (no question), None (another question is open)."""
+    import smart
+    img = g.screenshot()
+    H, W = img.shape[:2]
+    x0, y0 = qm.rel(g, -200, -135, img); x1, y1 = qm.rel(g, 200, 20, img)
+    try:
+        txt = " ".join(smart._ocr_lines(img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)], "train_notice.png", scale=2.0)).lower()
+    except Exception:
+        txt = ""
+    if "notice" not in txt and "proceed" not in txt:
+        return False
+    if ("storehouse" in txt or "plunder" in txt or "protection" in txt) and "gem" not in txt:
+        g.click_rel(*qm.rel(g, -89, 76)); sleep(1.5)
+        return True
+    return None
+
+
 def fill_resources(g, sleep, need, max_items=40):
     """Bag items for the resources that are short. The amount in the top bar opens the game's own
     'Replenish Resources' list. Only packs the account OWNS are used (blue USE button); the rows further down
@@ -670,8 +690,14 @@ def fill_resources(g, sleep, need, max_items=40):
             if not _blue_use(g, img, pick["y"]):              # checked again right before the press
                 continue
             g.click_rel(qm.rel(g, 162, 0)[0], pick["y"]); sleep(1.5)
-            if not used:
-                _shot(g, f"train_res_{nm}_after.png")
+            ans = _storehouse_notice(g, sleep)
+            if ans is None:
+                _shot(g, f"train_res_{nm}_question.png")
+                log(f"    ! train: bag items for {nm}: an unknown question appeared - answered NO, nothing more is used")
+                close_gem_dialogs(g)
+                break
+            if ans and not used:
+                log(f"    train: bag items for {nm}: the game warned that the storehouse protection is exceeded - answered YES")
             used[pick["amount"]] = used.get(pick["amount"], 0) + 1
             left -= pick["amount"]
         got = sum(a * c for a, c in used.items())
