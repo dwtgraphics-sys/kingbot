@@ -139,7 +139,9 @@ def rally_probe_watch():
                              min_ap_reserve=t.get("min_ap_reserve", 0),                 # TASK-03
                              max_march_time_minutes=t.get("max_march_time_minutes", 0),
                              target_types=t.get("target_types", "forts"), commander_preset=t.get("commander_preset", 0),
-                             daily_cap=t.get("daily_cap", 0), only_players=t.get("only_players", ""))   # GUIDE-14
+                             daily_cap=t.get("daily_cap", 0), only_players=t.get("only_players", ""),   # GUIDE-14
+                             queues=t.get("queues"), skip_troops_on=t.get("skip_troops_on", True),    # v539: troop queues
+                             daily_cap_on=t.get("daily_cap_on"), use_ap_items=t.get("use_ap_items", False))
     except Exception as e:
         if "screen grab failed" not in str(e):
             log(f"! join_rally watch failed: {e!r}")

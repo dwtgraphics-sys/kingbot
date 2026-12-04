@@ -3633,7 +3633,23 @@ def _march_minutes(g, mx, my):
     return hh * 60 + int(m.group(2)) + int(m.group(3)) / 60.0
 
 
-def _join_by_plus(g, img, max_troops, wanted, quiet):
+RALLY_KINDS = {"fort": r"fort|barbar", "lohar_junior": r"junior\s*lohar", "lohar_dauntless": r"dauntless\s*lohar",
+               "lohar_invincible": r"invincible\s*lohar", "karuak": r"karuak", "marauder": r"marauder|encampment"}
+
+
+def _rally_kind(text, kinds):
+    """Which of the wanted rally kinds this row is ('any' takes every row), or ''. A plain 'lohar' row counts for
+    any Lohar kind that is wanted when its prefix was not read."""
+    kinds = [k for k in (kinds or ["fort"])]
+    for k in kinds:
+        if k in RALLY_KINDS and re.search(RALLY_KINDS[k], text, re.I):
+            return k
+    if "lohar" in text and any(k.startswith("lohar") for k in kinds) and not re.search(r"junior|dauntless|invincible", text):
+        return next(k for k in kinds if k.startswith("lohar"))
+    return "any" if "any" in kinds else ""
+
+
+def _join_by_plus(g, img, max_troops, wanted, quiet, kinds=None, levels=None):
     """War page rows by their green JOIN '+' button; the row text is read: it must be a Barbarian Fort and its
     'Rallied Army Capacity a/b' must be below max_troops. -> (fx, fy, amount, key) for join_rally, or None."""
     import cv2, re as _re, time as _t
@@ -3655,10 +3671,18 @@ def _join_by_plus(g, img, max_troops, wanted, quiet):
         text = " ".join(t for *_, t in _ocr_boxes_uncached(strip, "jr_row.png", 2.5)).lower()
         mm = _re.search(r"(\d[\d,. ]{2,})\s*/\s*(\d[\d,. ]{4,})", text)
         amount = int(_re.sub(r"\D", "", mm.group(1))) if mm else None
-        if "fort" not in text and "barbar" not in text:
+        kind = _rally_kind(text, kinds)                      # v539: the troop queue says which rallies it may join
+        if not kind:
             if not quiet:
-                log(f"  - join_rally: a rally that is not a barbarian fort - skipped ('{text[:50]}')")
+                log(f"  - join_rally: a rally this queue does not join - skipped ('{text[:50]}')")
             continue
+        if kind == "fort" and levels:
+            ml = _re.search(r"l\s*v\s*[.l]?\s*(\d{1,2})\b|level\s*(\d{1,2})", text)
+            lvl = int(ml.group(1) or ml.group(2)) if ml else None
+            if lvl is not None and not (int(levels[0]) <= lvl <= int(levels[1])):
+                if not quiet:
+                    log(f"  - join_rally: fort level {lvl} is outside {levels[0]}-{levels[1]} - skipped")
+                continue
         key = f"p{bx:.2f},{by:.2f}{amount}"
         if amount is None:
             log(f"  - join_rally: fort rally found but troop count not readable ('{text[:60]}') - skipped")
@@ -3677,7 +3701,9 @@ def _join_by_plus(g, img, max_troops, wanted, quiet):
 
 
 def join_rally(g, sleep, max_troops=600000, max_armies=2, quiet=False, min_ap_reserve=0, max_march_time_minutes=0,
-               target_types="forts", commander_preset=0, daily_cap=0, only_players=""):
+               target_types="forts", commander_preset=0, daily_cap=0, only_players="",
+               queues=None, skip_troops_on=True, daily_cap_on=None, use_ap_items=False,
+               skip_part_on=False, max_participants=3, recall_gather=False):
     """War page (two blue flags) -> rallies on 'Barbarian Fort' only -> skip if the rally already has
     max_troops or more -> JOIN -> MARCH with the troops the game selects. Never uses AP items or gems.
     TASK-03: min_ap_reserve = do not join when the last action-points reading (governor profile) is at or below it
@@ -3690,6 +3716,20 @@ def join_rally(g, sleep, max_troops=600000, max_armies=2, quiet=False, min_ap_re
     import cv2, time as _t
     import control
     from common import BASE
+    # v539 (owner, 4 Dec): troop queues. Every queue that is on is one army with its own rally kinds, players,
+    # commanders, troop type and unit limit. Not followed yet: troop tier, 'join within km', 'troops below %',
+    # 'camp outside the city', 'skip if participants exceed', 'recall a gathering army'.
+    qlist = [q for q in (queues or []) if isinstance(q, dict) and q.get("on")] if isinstance(queues, list) else None
+    if isinstance(queues, list):
+        if not qlist:
+            if not quiet:
+                log("  - join_rally: no troop queue is switched on in the dashboard")
+            return True
+        max_armies = len(qlist)
+        if not skip_troops_on:
+            max_troops = 10 ** 9
+        if daily_cap_on is False:
+            daily_cap = 0
     try:
         cap = int(daily_cap or 0)
         if cap > 0:
@@ -3720,15 +3760,25 @@ def join_rally(g, sleep, max_troops=600000, max_armies=2, quiet=False, min_ap_re
     if not (g.find_image("space_on_city", 0.75) or g.find_image("space_on_map", 0.75)):
         recover_screen(g)
     joined = 0
-    for _ in range(int(max_armies)):
+    for qi in range(int(max_armies)):
         if not _open_war_page(g, sleep, quiet=True):
             break
         img = g.screenshot()
         h, w = img.shape[:2]
         cv2.imwrite(os.path.join(BASE, "claude_out", "jr_page.png"), img)
-        forts = g.find_image("txt_barb_fort", 0.85, img=img)
+        q = qlist[qi] if qlist else None
+        kinds = [str(k) for k in (q.get("rally") or ["fort"])] if q else ["fort"]
+        levels = (q.get("fort_min", 1), q.get("fort_max", 15)) if q else None
+        if q:
+            wanted = _rally_players(q.get("players") or "") if q.get("players_on") else []
+        forts = g.find_image("txt_barb_fort", 0.85, img=img) if (kinds == ["fort"] and not q) else []
         target = None
-        if not forts:                                        # v408: the text picture did not match on this window size
+        if q:
+            try:
+                target = _join_by_plus(g, img, int(max_troops), wanted, quiet, kinds, levels)
+            except Exception as e:
+                log(f"    (join_rally: reading the rows failed: {e!r})")
+        elif not forts:                                        # v408: the text picture did not match on this window size
             try:                                             # (30 Nov: three joinable fort rallies on the page, 0 joined) -
                 target = _join_by_plus(g, img, int(max_troops), wanted, quiet)   # the green JOIN "+" buttons + reading
             except Exception as e:
@@ -3776,7 +3826,15 @@ def join_rally(g, sleep, max_troops=600000, max_armies=2, quiet=False, min_ap_re
         nt = g.find_image("btn_new_troop", 0.8)
         if nt:
             g.click_rel(*nt[0]); sleep(2.5)
-            _apply_preset(g, sleep, "rallies")                       # TASK-07
+            if q:                                            # v539: this queue's commanders / troop type / limit
+                ty = [str(x) for x in (q.get("types") or []) if str(x) in ("infantry", "cavalry", "archer", "siege")]
+                try:
+                    _build_army(g, sleep, 0, str(q.get("commander1") or ""), str(q.get("commander2") or ""),
+                                ty[0] if len(ty) == 1 else "", int(q.get("use_troops") or 0))
+                except Exception as e:
+                    log(f"    (join_rally: the queue's army was not set: {e!r})")
+            else:
+                _apply_preset(g, sleep, "rallies")                       # TASK-07
         m = g.find_image("btn_march", 0.78)
         if m and int(max_march_time_minutes or 0) > 0:
             mins = _march_minutes(g, *m[0])
@@ -3795,6 +3853,14 @@ def join_rally(g, sleep, max_troops=600000, max_armies=2, quiet=False, min_ap_re
             recover_screen(g)
             break
         g.click_rel(*m[0]); sleep(3)
+        if use_ap_items and g.find_image("btn_use", 0.85):   # v539: out of action points - a reserve item, never gems
+            try:
+                if _ap_refill(g, sleep):
+                    m2 = g.find_image("btn_march", 0.78)
+                    if m2:
+                        g.click_rel(*m2[0]); sleep(3)
+            except Exception as e:
+                log(f"    (join_rally: action-point item not used: {e!r})")
         if g.find_image("btn_march", 0.78):
             log("  ! join_rally: MARCH did not go - stopping")
             cv2.imwrite(os.path.join(BASE, "claude_out", "jr_fail.png"), g.screenshot())
@@ -3806,7 +3872,7 @@ def join_rally(g, sleep, max_troops=600000, max_armies=2, quiet=False, min_ap_re
             stat("rally_join")
         except Exception:
             pass
-        log(f"  join_rally: joined a barbarian fort rally (it had {amount:,} troops)")
+        log(f"  join_rally: joined a rally" + (f" with troop queue {queues.index(q) + 1}" if q else " on a barbarian fort") + f" (it had {amount:,} troops)")
         recover_screen(g)
         if _queue_full(g):
             break

@@ -531,7 +531,7 @@ def _opt_ok(v, deep=True):
     # v525: a list of small option maps is accepted too (barbarian troop queues, extra marches - the extra marches
     # of v128 were dropped here silently and never reached the bot)
     if deep and isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
-        return len(v) <= 8 and all(len(x) <= 12 and all(isinstance(k, str) and len(k) <= 30 and _opt_ok(y, False)
+        return len(v) <= 8 and all(len(x) <= 18 and all(isinstance(k, str) and len(k) <= 30 and _opt_ok(y, False)
                                                          for k, y in x.items()) for x in v)
     if isinstance(v, (bool, int, float)):
         return True
