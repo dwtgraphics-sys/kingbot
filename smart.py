@@ -3022,8 +3022,16 @@ def train_troops(g, sleep, tier=4, fast=False, buildings=None, use_bag=False,
     return True
 
 
-SMART["train_troops"] = train_troops
-SMART["train"] = train_troops
+def train_troops_new(g, sleep, explore=False, **kw):
+    """v570: the Train Troops task (training.py); `explore` only photographs the windows."""
+    import training
+    if explore:
+        return training.explore(g, sleep)
+    return training.run(g, sleep, **kw) if hasattr(training, "run") else train_troops(g, sleep)
+
+
+SMART["train_troops"] = train_troops_new
+SMART["train"] = train_troops_new
 
 
 # ---------------- rally on a barbarian fort ----------------
