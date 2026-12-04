@@ -5508,6 +5508,9 @@ def _cmd_cells(img):
         elif re.search(r"summ|umm0n|ummon", t, re.I):
             summ.append((cx, cy))
     anchors = sorted([c[1] for c in nums] + [c[1] for c in summ])
+    if len(nums) + len(summ) < 3:
+        log(f"    commander list read: {len(nums)} level number(s), {len(summ)} 'Summon' - words: "
+            + " | ".join(f"{t}@{(x1 + x2) / 2 / w:.2f},{(y1 + y2) / 2 / h:.2f}" for x1, y1, x2, y2, t in boxes)[:500])
     if not anchors:
         return []
     rows = []
