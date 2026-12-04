@@ -2232,6 +2232,15 @@ def _locks_opened(out):
         now["queue_overview"] = "game"
     old = (d.get(ck) or {}).get("locks")
     if isinstance(old, dict):
+        # v537: stone / gold / queue monitor are known only after their own reading. On 4 Dec the locks were
+        # compared right after a restart, before those facts existed, and three false "opened" notices went out.
+        # Not known now = unchanged.
+        if f.get("ch") != lv or f.get("stone") is None:
+            for k in ("stone", "gold"):
+                if k in old:
+                    now[k] = old[k]
+        if q.get("available") is None and "queue_overview" in old:
+            now["queue_overview"] = old["queue_overview"]
         for k, why in old.items():
             if k in now:
                 continue
