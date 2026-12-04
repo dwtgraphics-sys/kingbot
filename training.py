@@ -237,17 +237,23 @@ def _speed_rows(g, img):
 
 
 def _speed_left(g, img):
-    import smart
+    """Seconds left, from the timer on the bar at the top of the SPEED UP window (the bot's own digit reader)."""
+    import bar_digits
     H, W = img.shape[:2]
-    x0, y0 = qm.rel(g, -60, -118, img); x1, y1 = qm.rel(g, 80, -98, img)
-    try:
-        txt = " ".join(smart._ocr_lines(img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)], "speed_left.png", scale=3.0))
-    except Exception:
-        txt = ""
-    m = re.search(r"(?:(\d+)\s*d\D{0,3})?(\d{1,2})\D(\d{2})\D(\d{2})", txt)
-    if not m:
-        return None
-    return int(m.group(1) or 0) * 86400 + int(m.group(2)) * 3600 + int(m.group(3)) * 60 + int(m.group(4))
+    x0, y0 = qm.rel(g, -30, -118, img); x1, y1 = qm.rel(g, 60, -100, img)
+    crop = img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]
+    best = None
+    for days in (True, False):
+        for th in (150, 170, 130):
+            try:
+                r = bar_digits.read_seconds(crop, th, days)
+            except Exception:
+                r = None
+            if r and r[2] >= 0.70 and (best is None or r[2] > best[2]):
+                best = r
+        if best:
+            break
+    return int(best[0]) if best else None
 
 
 def _bulk(g, img, y):
