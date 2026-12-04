@@ -3028,6 +3028,8 @@ def train_troops_new(g, sleep, explore=False, unit="infantry", tier=4, units=100
     import training
     if explore == 2:
         return training.explore2(g, sleep, **{k: v for k, v in kw.items() if k in ("unit", "tier", "units", "train")})
+    if explore == 3:
+        return training.explore3(g, sleep)
     if explore:
         return training.explore(g, sleep)
     return training.run(g, sleep, **kw) if hasattr(training, "run") else train_troops(g, sleep)

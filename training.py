@@ -97,3 +97,32 @@ def explore2(g, sleep, unit="infantry", tier=4, units=1000, train=True):
         qm.close_window(g, sleep)
     smart.recover_screen(g)
     return True
+
+
+def explore3(g, sleep, unit="archer", busy="infantry"):
+    """Photographs the upgrade mode of a tier-4 unit (nothing confirmed) and what USE on a speedup row opens."""
+    import smart
+    if qm.press_row_action(g, sleep, "train", match=lambda r: qm.unit_of(r["name"]) == unit) and \
+            qm.window_open(g, ("training", "train")):
+        g.click_rel(*qm.rel(g, qm.TIER_DX[4], -94)); sleep(1.5)
+        g.click_rel(*qm.rel(g, -213, -94)); sleep(2.0)
+        _shot(g, f"tr3_up_{unit}.png")
+        g.click_rel(*qm.rel(g, 197, 31)); sleep(1.5)
+        _type_number(500, sleep)
+        from common import press_key
+        press_key("enter"); sleep(1.5)
+        _shot(g, f"tr3_up500_{unit}.png")
+        qm.close_window(g, sleep)
+    smart.recover_screen(g)
+    if qm.tap_row(g, sleep, "train", match=lambda r: qm.unit_of(r["name"]) == busy):
+        sleep(3.0)
+        img = g.screenshot()
+        spot = qm.glowing_button(g, img) or ((qm.menu_buttons(g, img) or [None])[-1])
+        if spot:
+            g.click_rel(*spot); sleep(2.5)
+            if "speed" in qm.window_title(g):
+                g.click_rel(*qm.rel(g, 162, 11)); sleep(2.0)       # USE of the second row (5-minute)
+                _shot(g, f"tr3_use_{busy}.png")
+                log(f"  train explore3: after USE title '{qm.window_title(g)[:50]}'")
+    smart.recover_screen(g)
+    return True
