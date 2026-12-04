@@ -5606,6 +5606,7 @@ def _cmd_fast(g, sleep):
     seen_all = load_json(seen_path, {}) if os.path.isfile(seen_path) else {}
     seen = seen_all.get(ck) if isinstance(seen_all.get(ck), dict) else {}
     now, skipped, why = _tm.time(), 0, []
+    gain, moved, t_start = [1.0], [], _tm.time()
     for page in range(16):
         img = g.screenshot()
         h, w = img.shape[:2]
@@ -5679,12 +5680,36 @@ def _cmd_fast(g, sleep):
                 if okj:
                     av = "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
             found[name], levels[name] = av, int(lvl)
-        # v554: pulled up slowly and held at the end - a quick
-        sx_, sy_ = g.to_screen(0.106, 0.87)                  # v556: four rows (five are whole on a screen)
-        ex_, ey_ = g.to_screen(0.106, 0.34)                  # drag flings the list and rows are jumped over
-        pyautogui.moveTo(sx_, sy_); pyautogui.mouseDown()
-        pyautogui.moveTo(ex_, ey_, duration=0.8); sleep(0.3)
-        pyautogui.mouseUp(); sleep(0.6)
+        # v554: pulled up slowly and held at the end - a quick drag flings the list and rows are jumped over.
+        # v557: the list moves less than the mouse does (12 screens for 27 rows). The move is measured on the picture
+        # and a second pull adds what is missing, so every screen brings four new rows.
+        def _pull(frac):
+            frac = max(0.08, min(0.72, frac))
+            sx_, sy_ = g.to_screen(0.106, 0.89)
+            ex_, ey_ = g.to_screen(0.106, 0.89 - frac)
+            pyautogui.moveTo(sx_, sy_); pyautogui.mouseDown()
+            pyautogui.moveTo(ex_, ey_, duration=0.7); sleep(0.3)
+            pyautogui.mouseUp(); sleep(0.55)
+
+        def _moved(a, b):
+            """Rows of the picture the list went up between two screenshots (0 when it cannot be told)."""
+            try:
+                ga = cv2.cvtColor(a[int(0.50 * h):int(0.90 * h), int(0.01 * w):int(0.205 * w)], cv2.COLOR_BGR2GRAY)
+                gb = cv2.cvtColor(b[int(0.15 * h):int(0.92 * h), int(0.01 * w):int(0.205 * w)], cv2.COLOR_BGR2GRAY)
+                r = cv2.matchTemplate(gb, ga, cv2.TM_CCOEFF_NORMED)
+                _, mv, _, loc = cv2.minMaxLoc(r)
+                return (0.50 * h - (0.15 * h + loc[1])) / h if mv > 0.6 else 0.0
+            except Exception:
+                return 0.0
+        want = 4 * 0.1329
+        _pull(want * gain[0])
+        mid = g.screenshot()
+        got = _moved(img, mid)
+        if got > 0.05:
+            gain[0] = max(1.0, min(2.5, 0.5 * gain[0] + 0.5 * (want * gain[0] / got)))
+            if want - got > 0.10:                            # still short: the rest, at the measured rate
+                _pull((want - got) * (want * gain[0] / got) / want)
+        moved.append(round(got, 2))
     if why:
         log("    commanders (fast) taps: " + " ; ".join(why)[:1800])
     if learned:
@@ -5694,8 +5719,8 @@ def _cmd_fast(g, sleep):
         save_json(seen_path, seen_all)
     except Exception:
         pass
-    log(f"    commanders (fast): {len(found)} read - {known} by their picture, {taps} tap(s), {skipped} not recruited left alone; "
-        f"{len(faces)} portrait(s) known")
+    log(f"    commanders (fast): {len(found)} read in {int(_tm.time() - t_start)} s - {known} by their picture, {taps} tap(s), "
+        f"{skipped} not recruited left alone; {len(faces)} portrait(s) known; list moved per screen: {moved}")
     return found, levels
 
 
