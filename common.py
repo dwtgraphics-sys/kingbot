@@ -859,8 +859,33 @@ def recover_screen(g=None, tries=4):
             log(f"  ! a window was left open - pressing its X mark at {xm[0]:.3f},{xm[1]:.3f}")
             g.click_rel(*xm)
         elif back:
-            log("  ! a window was left open - pressing BACK")
-            g._click_absolute(*back[0])
+            # v545 (4 Dec, ArchLord): the info card of our own city on the map ("ENTER") has a small white arrow that
+            # looks like BACK. Pressing it does nothing: 30+ presses and three minutes lost, round after round.
+            # The same BACK twice in a row -> read the words; a card with ENTER is closed with its ENTER (into the city).
+            bp = (round(back[0][0], 2), round(back[0][1], 2))
+            BACK_REP[1] = BACK_REP[1] + 1 if BACK_REP[0] == bp else 1
+            BACK_REP[0] = bp
+            done = False
+            if BACK_REP[1] >= 3:
+                BACK_REP[1] = 0
+                try:
+                    import smart
+                    H, W = img.shape[:2]
+                    tl = [(b, b[4].lower().strip()) for b in smart._ocr_boxes_uncached(img, "recover_ocr.png", 1.4)]
+                    en = next((b for b, t in tl if t == "enter"), None)
+                    if en and any("power" in t for _, t in tl):
+                        log("  ! our own city's card was open on the map (its arrow looks like BACK) - pressing ENTER")
+                        g._click_absolute(((en[0] + en[2]) / 2) / W, ((en[1] + en[3]) / 2) / H)
+                        time.sleep(4)
+                        done = True
+                    else:
+                        log("  ! BACK was pressed 3 times and nothing changed - words on the screen: "
+                            + " | ".join(t for _, t in tl if t)[:160])
+                except Exception as e:
+                    log(f"    (stuck-BACK read failed: {e!r})")
+            if not done:
+                log("  ! a window was left open - pressing BACK")
+                g._click_absolute(*back[0])
         else:
             # v171: a click on the start banner (and then the middle) also continues the title screen.
             # v396: only while a title screen is possible - within 5 minutes of a game start / reload / bot
@@ -1209,6 +1234,7 @@ except Exception:
 
 
 CONSOLE_TRY = [0.0]
+BACK_REP = [None, 0]
 
 
 def console_attach(log=None, every=600):
