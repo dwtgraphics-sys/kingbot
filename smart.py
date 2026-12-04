@@ -3022,9 +3022,12 @@ def train_troops(g, sleep, tier=4, fast=False, buildings=None, use_bag=False,
     return True
 
 
-def train_troops_new(g, sleep, explore=False, **kw):
+def train_troops_new(g, sleep, explore=False, unit="infantry", tier=4, units=1000, train=True, **kw):
+    kw.update(unit=unit, tier=tier, units=units, train=train)
     """v570: the Train Troops task (training.py); `explore` only photographs the windows."""
     import training
+    if explore == 2:
+        return training.explore2(g, sleep, **{k: v for k, v in kw.items() if k in ("unit", "tier", "units", "train")})
     if explore:
         return training.explore(g, sleep)
     return training.run(g, sleep, **kw) if hasattr(training, "run") else train_troops(g, sleep)
