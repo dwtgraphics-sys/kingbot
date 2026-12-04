@@ -5606,7 +5606,7 @@ def _cmd_fast(g, sleep):
     seen_all = load_json(seen_path, {}) if os.path.isfile(seen_path) else {}
     seen = seen_all.get(ck) if isinstance(seen_all.get(ck), dict) else {}
     now, skipped, why = _tm.time(), 0, []
-    gain, moved, t_start = [1.0], [], _tm.time()
+    gain, moved, t_start, barren = [1.0], [], _tm.time(), 0
     for page in range(16):
         img = g.screenshot()
         h, w = img.shape[:2]
@@ -5620,6 +5620,8 @@ def _cmd_fast(g, sleep):
                 f"{len([c for c in cells if c['level']])} level(s) read from the sheet")
             if len(cells) < 3:
                 return None
+        n_before = len(found)
+        own_here = 0
         for c in cells:
             if c["summon"]:
                 continue
@@ -5683,6 +5685,7 @@ def _cmd_fast(g, sleep):
                 if okj:
                     av = "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
             found[name], levels[name] = av, int(lvl)
+            own_here += 1
         # v554: pulled up slowly and held at the end - a quick drag flings the list and rows are jumped over.
         # v557: the list moves less than the mouse does (12 screens for 27 rows). The move is measured on the picture
         # and a second pull adds what is missing, so every screen brings four new rows.
@@ -5704,6 +5707,14 @@ def _cmd_fast(g, sleep):
                 return (0.74 * h - (0.15 * h + loc[1])) / h if mv > 0.55 else 0.0
             except Exception:
                 return 0.0
+        # v561: the recruited commanders come first; two screens in a row with none of them = the rest of the list
+        # is the not-recruited ones (a third of the screens, and most of the taps, were spent there)
+        if page >= 2 and not any((not c["summon"]) and c["level"] for c in cells) and own_here == 0:
+            barren += 1
+            if barren >= 2:
+                break
+        else:
+            barren = 0
         want = 4 * 0.1329
         _pull(want * gain[0])
         mid = g.screenshot()
