@@ -5437,6 +5437,175 @@ def _cmd_tiles_small(img):
 
 
 CMD_DBG = []
+CMD_FACES = {"data": None}
+CMD_COLS = (0.040, 0.106, 0.171)
+
+
+def _cmd_faces(save=False):
+    """v550: the commander portraits this server has learned: {roster name: [20x20 colour thumbnails]}. A portrait is
+    the same picture on every account, so a face learned once is known for every later customer."""
+    import json, base64, numpy as np
+    path = os.path.join(BASE, "commander_faces.json")
+    if save:
+        try:
+            out = {n: [base64.b64encode(v.tobytes()).decode() for v in vs[-3:]] for n, vs in (CMD_FACES["data"] or {}).items()}
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(out, f)
+            os.replace(tmp, path)
+        except Exception as e:
+            log(f"    (commander faces not saved: {e!r})")
+        return CMD_FACES["data"]
+    if CMD_FACES["data"] is None:
+        d = {}
+        try:
+            if os.path.isfile(path):
+                for n, vs in json.load(open(path, encoding="utf-8")).items():
+                    d[n] = [np.frombuffer(base64.b64decode(v), np.uint8).reshape(32, 32, 3) for v in vs]
+        except Exception:
+            d = {}
+        CMD_FACES["data"] = d
+    return CMD_FACES["data"]
+
+
+def _face_sim(big, tpl):
+    """How well a learned 32x32 portrait sits inside a 40x40 cell picture (it may be a few pixels off)."""
+    import cv2
+    return float(cv2.matchTemplate(big, tpl, cv2.TM_CCOEFF_NORMED).max())
+
+
+def _face_match(big):
+    """(name, score, runner-up score) of the learned portrait closest to this cell picture."""
+    best, second = (None, -1.0), -1.0
+    for n, vs in _cmd_faces().items():
+        sc = max(_face_sim(big, x) for x in vs)
+        if sc > best[1]:
+            second, best = best[1], (n, sc)
+        elif sc > second:
+            second = sc
+    return best[0], best[1], second
+
+
+def _cmd_cells(img):
+    """v550: the visible cells of the 3-column commander list from ONE read of the strip: the level number under each
+    owned portrait and the 'Summon' label under the others give the rows. -> [{x, y, box, face, level, summon}]
+    (x, y = where to tap; level 0 = not read), or [] when the strip was not read (the old tap-everything way runs)."""
+    import cv2, numpy as np
+    h, w = img.shape[:2]
+    X2 = int(0.215 * w)
+    try:
+        boxes = _ocr_boxes_uncached(img[:, :X2], "cmdlist_ocr.png", 3.0)
+    except Exception:
+        return []
+    nums, summ = [], []
+    for x1, y1, x2, y2, t in boxes:
+        cx, cy = (x1 + x2) / 2 / w, (y1 + y2) / 2 / h
+        if cy < 0.15 or cy > 0.97:
+            continue
+        tt = t.strip().replace("O", "0").replace("o", "0").replace("l", "1").replace("I", "1")
+        if re.fullmatch(r"\d{1,2}", tt) and 1 <= int(tt) <= 60:
+            nums.append((cx, cy, int(tt)))
+        elif re.search(r"summ|umm0n|ummon", t, re.I):
+            summ.append((cx, cy))
+    anchors = sorted([c[1] for c in nums] + [c[1] for c in summ])
+    if not anchors:
+        return []
+    rows = []
+    for y in anchors:
+        if not rows or y - rows[-1][-1] > 0.05:
+            rows.append([y])
+        else:
+            rows[-1].append(y)
+    rows = [sum(r) / len(r) for r in rows]
+    gaps = [b - a for a, b in zip(rows, rows[1:]) if 0.10 < b - a < 0.17]
+    pitch = sorted(gaps)[len(gaps) // 2] if gaps else 0.1325
+    full, y = [], rows[0]
+    while y - pitch > 0.19:
+        y -= pitch
+    while y < 0.955:                                         # every row of the grid, also one the read missed
+        near = [r for r in rows if abs(r - y) < 0.04]
+        full.append(near[0] if near else y)
+        y = full[-1] + pitch
+    out = []
+    for ry in full:
+        if ry < 0.20:
+            continue
+        for cx in CMD_COLS:
+            lv = next((n for (x, y2, n) in nums if abs(x - cx) < 0.03 and abs(y2 - ry) < 0.04), 0)
+            sm = any(abs(x - cx) < 0.035 and abs(y2 - ry) < 0.04 for (x, y2) in summ)
+            fx1, fx2 = int((cx - 0.021) * w), int((cx + 0.021) * w)
+            fy1, fy2 = int((ry - 0.088) * h), int((ry - 0.018) * h)
+            face = img[max(0, fy1):fy2, max(0, fx1):fx2]
+            if face.size == 0 or fy1 < int(0.095 * h):
+                continue
+            mx, my = max(1, (fx2 - fx1) // 8), max(1, (fy2 - fy1) // 8)      # the same picture with a margin: 40x40
+            big = img[max(0, fy1 - my):fy2 + my, max(0, fx1 - mx):fx2 + mx]
+            if not lv and not sm:                            # nothing read under it: a tile only if it is colourful
+                hsv = cv2.cvtColor(face, cv2.COLOR_BGR2HSV)
+                if float(((hsv[..., 1] > 90) & (hsv[..., 2] > 110)).mean()) < 0.25:
+                    continue
+            th = cv2.resize(face, (32, 32), interpolation=cv2.INTER_AREA)
+            out.append({"x": cx, "y": ry - 0.05, "level": lv, "summon": sm, "face": th,
+                        "big": cv2.resize(big, (40, 40), interpolation=cv2.INTER_AREA),
+                        "box": (int((cx - 0.03) * w), int((ry - 0.10) * h), int((cx + 0.03) * w), int((ry + 0.015) * h))})
+    return out
+
+
+def _cmd_fast(g, sleep):
+    """v550 (owner, 4 Dec): every commander, fast. Each screen of the list is read once; a portrait the server already
+    knows is named by its picture and its level by the number under it - no tap. Only a new portrait (or an unread
+    level) is tapped once, and its picture is learned. The list is pulled up until it stops moving.
+    -> ({name: avatar}, {name: level}) or None when the list could not be read this way."""
+    import cv2, base64, numpy as np
+    faces = _cmd_faces()
+    found, levels, taps, known, prev, learned = {}, {}, 0, 0, None, False
+    for page in range(16):
+        img = g.screenshot()
+        h, w = img.shape[:2]
+        strip = cv2.resize(img[int(0.16 * h):int(0.95 * h), :int(0.215 * w)], (60, 120)).astype(np.int16)
+        if prev is not None and float(np.abs(strip - prev).mean()) < 2.0:
+            break                                            # the list did not move: its end
+        prev = strip
+        cells = _cmd_cells(img)
+        if page == 0 and len([c for c in cells if c["level"] or c["summon"]]) < 3:
+            return None
+        for c in cells:
+            if c["summon"]:
+                continue
+            name, sc, sc2 = _face_match(c["big"]) if faces else (None, 0, 0)
+            ok = bool(name) and sc >= 0.90 and sc - sc2 >= 0.06
+            lvl = c["level"]
+            if ok and name in found:
+                continue
+            if not ok or not lvl:                            # a new face, or its level was not read: one tap
+                g.click_rel(c["x"], c["y"]); sleep(1.0)
+                taps += 1
+                n2, l2 = _cmd_read_right(g, g.screenshot())
+                if n2:
+                    if not ok or n2 != name:
+                        faces.setdefault(n2, [])
+                        if all(_face_sim(c["big"], v) < 0.95 for v in faces[n2]):
+                            faces[n2].append(c["face"]); learned = True
+                    name = n2
+                elif not ok:
+                    continue
+                lvl = l2 or lvl
+            else:
+                known += 1
+            if not name or name in found or not lvl:
+                continue
+            x1, y1, x2, y2 = c["box"]
+            crop, av = img[max(0, y1):y2, max(0, x1):x2], ""
+            if crop.size:
+                okj, buf = cv2.imencode(".jpg", cv2.resize(crop, (64, 64), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 72])
+                if okj:
+                    av = "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
+            found[name], levels[name] = av, int(lvl)
+        _drag(g, 0.106, 0.80, 0.106, 0.36); sleep(1.3)        # about three rows up
+    if learned:
+        _cmd_faces(save=True)
+    log(f"    commanders (fast): {len(found)} read - {known} by their picture, {taps} tap(s); {len(faces)} portrait(s) known")
+    return found, levels
 
 
 def _cmd_read_right(g, img):
@@ -5489,7 +5658,14 @@ def read_commanders_page(g, sleep):
             recover_screen(g)
             return None
     found, levels, quiet = {}, {}, 0
-    for page in range(40):
+    fast = None
+    try:
+        fast = _cmd_fast(g, sleep)                           # v550: all commanders, by picture
+    except Exception as e:
+        log(f"    (fast commander read failed: {e!r} - reading the old way)")
+    if fast and fast[0]:
+        found, levels = fast
+    for page in range(40 if not found else 0):
         img = g.screenshot()
         tiles = _cmd_tiles(img)
         if page == 0 and len(tiles) < 2:                     # v533: the small 3-column list of a young account
@@ -5531,7 +5707,7 @@ def read_commanders_page(g, sleep):
     control.CITY["commanders"] = [{"name": n, "img": a, "level": levels.get(n, 0)} for n, a in found.items()]
     control.CITY["commanders_at"] = _t.strftime("%Y-%m-%d %H:%M")
     log(f"  read_commanders (P page): {len(found)} commander(s): " +
-        ", ".join(f"{n} {levels[n]}" for n in list(found)[:12]))
+        ", ".join(f"{n} {levels[n]}" for n in list(found)[:40]))
     return found
 
 
