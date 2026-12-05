@@ -109,6 +109,22 @@ def _count(img, cy):
             m = re.search(r"(\d)[/l|I\\](\d)", t) or re.fullmatch(r"(\d)[17](4)", t)
             if m:
                 return int(m.group(1)), int(m.group(2))
+    try:                                                     # the row's own name glued to the count: OCR reads a line better
+        import cv2
+        import numpy as np
+        y0, y1 = int((cy - 0.026) * H), int((cy + 0.026) * H)
+        name = img[y0:y1, int(0.30 * W):int(0.47 * W)]
+        num = img[y0:y1, int(0.700 * W):int(0.745 * W)]
+        gap = np.full((y1 - y0, 14, 3), name[:, :4].mean(axis=(0, 1)), dtype=img.dtype)
+        line = cv2.hconcat([name, gap, num])
+        t = " ".join(b[4] for b in smart._ocr_boxes(line, "rp_count3.png", 3.0))
+        tt = t.replace(" ", "").replace("O", "0").replace("o", "0")
+        m = re.search(r"(?:center|centre)(\d)[/l|I\\]?(\d)", tt.lower())
+        if m and m.group(2) == "4":
+            return int(m.group(1)), 4
+        log(f"    resource_point: count line '{t[:40]}'")
+    except Exception as e:
+        log(f"    (resource_point: count line: {e!r})")
     try:                                                     # black text on a white sheet, whole line
         import cv2
         crop = img[int((cy - 0.026) * H):int((cy + 0.026) * H), int(0.60 * W):int(0.78 * W)]
@@ -240,9 +256,7 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
         return True
     if not cnt:
         _dbg("center_count", img)
-        log("  ! resource_point: the N/4 count was not read - not placing (frame rp_center_count)")
-        _close(g, sleep)
-        return "retry"
+        log("  resource_point: the N/4 count was not read (frame rp_center_count) - the cards decide")
 
     # 2) the kinds: is BUILD shown under the chosen kind? (no BUILD at all = no Construction right)
     img, bx = _open_kinds(g, sleep, rx, ry, kind)
@@ -259,6 +273,7 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
         log(f"  - resource_point: {why} - nothing placed (frame rp_kinds)")
         _close(g, sleep)
         return True
+    _dbg("kinds_ok", img)
     _close(g, sleep)
 
     # 3) camera to X/Y, then BUILD -> the building is placed where the camera looks
