@@ -108,9 +108,21 @@ def record_score(v):
         log(f"  health: score not recorded ({e!r})")
 
 
+def set_force_safe(names):
+    """v619: the characters the owner keeps in safe mode (rotation slots with "safe": true)."""
+    from health import circuit_breaker as cb
+    cb.FORCE_SAFE.clear()
+    cb.FORCE_SAFE.update(n for n in (names or []) if n)
+
+
 def tick():
-    """Every round: the 24 h no-reading fail-safe."""
+    """Every round: the 24 h no-reading fail-safe, and a kept-safe character that is still FULL goes to SAFE."""
     try:
+        from health import circuit_breaker as cb
+        c = char()
+        st = hs().breaker.get_state(c)
+        if c in cb.FORCE_SAFE and st.state == "FULL_OPERATION":
+            hs().breaker._transition(c, "SAFE_MODE", "kept in safe mode by the owner (rewards only)", "auto")
         hs().hourly_tick(char())
     except Exception as e:
         log(f"  health: tick failed ({e!r})")
@@ -148,6 +160,8 @@ def cards(lang="en"):
         s = hs()
         rows = s.db._query("cards", "SELECT char FROM char_state ORDER BY char")
         for r in rows:
+            if r["char"] == "default":                       # the moment before the bot knew the character
+                continue
             out[r["char"]] = s.dashboard_card(r["char"], lang)
         out["_current"] = char()
     except Exception as e:

@@ -75,14 +75,13 @@ def conduct_watch(g, sleep, notify_below=100, stop_below=80, **_opts):
     except Exception as e:
         log(f"  conduct_watch: trend not saved ({e!r})")
     if v <= lim:
-        smart.conduct_stop(v, lim, "conduct_watch")
-        log(f"! SAFETY STOP: Conduct score {v} is at or below {lim} - the bot stops until you resume it from the dashboard.")
-        try:
-            import brain
-            brain.record("stuck", f"conduct safety stop: score {v} <= {lim}", task="conduct_watch", shot=True)
-        except Exception:
-            pass
-    elif lost > 0 and not _opts.get("no_cooldown"):
+        # v619 (owner, 5 Dec): no whole-bot stop and no button any more - at 85 or lower this character goes to
+        # SAFE MODE by itself (account health: city tasks only; 80 or lower = HALTED), and back when the score rises.
+        log(f"  conduct_watch: {v} is at or below {lim} - this character is in SAFE MODE (automatic)")
+        if smart.conduct_stopped() and not (load_json(smart.CONDUCT_STOP_FILE, {}) or {}).get("until"):
+            smart.conduct_clear("safe mode replaces the safety stop")
+    elif lost > 0 and _opts.get("cooldown"):                 # v619: off by default - the whole-bot rest stopped every
+        # character; a deduction now means this character's 72 h field hold (above) and its automatic safe mode
         # v397: the score went down since the last reading - the game has just punished this account. Rest NOW:
         # 6 hours for every point lost (at most 48), then go on by itself. 'Resume' on the dashboard ends it early.
         hours = min(48, 6 * lost)
@@ -2187,6 +2186,10 @@ def rotation_settings(settings):
     """v136: character rotation. Every slot = character + saved preset + minutes. Returns the settings to use now."""
     rot = settings.get("char_rotation") or {}
     slots = [x for x in (rot.get("slots") or []) if x.get("name") and x.get("on", True) is not False]   # GUIDE-16: in the rotation or not
+    try:
+        health_link.set_force_safe([x.get("name") for x in (rot.get("slots") or []) if x.get("safe")])   # v619: kept in safe mode
+    except Exception:
+        pass
     if rot.get("star_only"):                                   # GUIDE-16: switch only between the starred characters
         stars = [x for x in slots if x.get("star")]
         slots = stars or slots
@@ -2263,6 +2266,16 @@ def rotation_settings(settings):
                 st.update(until=now + _turn_minutes(slots[idx]) * 60, skip=0, fails=0)
                 save_json(ROT_FILE, st)
                 target = None
+    if target is not None:                                  # v619: a HALTED character (Conduct 80 or lower) is passed over
+        for _ in range(len(slots)):
+            if health_link.can_switch_to(slots[target]["name"]) or target == idx:
+                break
+            log(f"Character rotation: {slots[target]['name']} is HALTED (Conduct 80 or lower) - passed over")
+            target = (target + 1) % len(slots)
+        if target == idx:
+            target = None
+            st["until"] = now + _turn_minutes(slots[idx]) * 60
+            save_json(ROT_FILE, st)
     if target is not None:
         slot = slots[target]
         log(f"Character rotation: switching to {slot['name']} (preset: {slot.get('preset') or 'main settings'}, {slot['minutes']} min)")

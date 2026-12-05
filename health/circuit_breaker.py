@@ -35,8 +35,10 @@ log = logging.getLogger("health.breaker")
 
 REVIEW_TIME_UTC = time(6, 55)
 STALE_AFTER = timedelta(hours=24)
-SAFE_MAX = 99    # score <= 99  -> SAFE_MODE
+SAFE_MAX = 85    # v619 (owner, 5 Dec): score <= 85 -> SAFE_MODE (was 99)
 HALT_MAX = 80    # score <= 80  -> HALTED
+AUTO_UP = True   # v619 (owner): automatic both ways, no buttons - the state follows the score
+FORCE_SAFE = set()   # characters the owner keeps in safe mode whatever the score (rewards only)
 
 
 def review_moments_between(prev: datetime, now: datetime) -> list[datetime]:
@@ -155,11 +157,19 @@ class CircuitBreaker:
 
     def _on_score(self, char: str, score: int) -> None:
         state = self.get_state(char).state
+        if AUTO_UP:                                    # v619: the state is a function of the score
+            want = STATE_HALTED if score <= HALT_MAX else STATE_SAFE if score <= SAFE_MAX else STATE_FULL
+            if want == STATE_FULL and char in FORCE_SAFE:
+                want = STATE_SAFE
+            if want != state:
+                why = f"score {score}" if not (want == STATE_SAFE and char in FORCE_SAFE and score > SAFE_MAX) \
+                    else f"score {score} - kept in safe mode by the owner (rewards only)"
+                self._transition(char, want, why, "auto")
+            return
         if score <= HALT_MAX and state != STATE_HALTED:
             self._transition(char, STATE_HALTED, f"score {score}", "auto")
         elif score <= SAFE_MAX and state == STATE_FULL:
             self._transition(char, STATE_SAFE, f"score {score}", "auto")
-        # no automatic upward transition, ever
 
     def check_stale(self, char: str) -> bool:
         """
