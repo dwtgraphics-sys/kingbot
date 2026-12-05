@@ -168,7 +168,7 @@ def _open_kinds(g, sleep, rx, ry, kind):
             break
         row = next((b for b in bx if "resource center" in b[3] or "resource centre" in b[3]), None)
         opened = any("safe harbor" in b[3] or "granary" in b[3] or "wood lot" in b[3] or "mother lode" in b[3] for b in bx)
-        if row and not opened and taps < 2:
+        if row and not opened and taps < 1:                  # once: a second tap would close it again
             g.click_rel(0.45, row[1]); sleep(2.5); taps += 1   # the row is closed: open it
         else:
             smart._drag(g, 0.50, 0.70, 0.50, 0.40, 0.8); sleep(1.8)
