@@ -1587,9 +1587,11 @@ def _do_action(g, req):
         elif do == "read_city_hall":                               # v343: read the City Hall level now
             smart.read_city_hall(g, sleep)
         elif do == "read_conduct":                                 # URGENT-02: read the Conduct Score now
-            v = smart.read_conduct(g, sleep) if g else None
-            if v is None:
+            if not g:
                 return "conduct not read"
+            tk = next((x for x in ((ctl.data or {}).get("tasks") or []) if x.get("routine") == "conduct_watch"), None) or {}
+            conduct_watch(g, sleep, **{k: tk[k] for k in ("notify_below", "stop_below", "field_hold_hours") if k in tk})   # v618: the
+            # dashboard button now takes the same path as the activity: trend, the safety stop and account health
         elif do in ("sign_out", "logout_game"):                   # v258 / ADM-03: dashboard button
             return logout_game(g, req.get("id"))
         elif do == "rollback":                                   # ADM-02: back to the previous version
