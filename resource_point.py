@@ -259,6 +259,8 @@ def _goto(g, sleep, x, y):
     import baulur
     from common import press_key
     for attempt in range(2):
+        if smart._on_map(g):                                 # from the city, so the search really moves the view
+            press_key("space"); sleep(4)
         if not smart.goto_map(g, sleep, "resource_point"):
             return False
         g.click_rel(0.19, 0.016); sleep(2)
