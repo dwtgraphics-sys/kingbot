@@ -75,9 +75,9 @@ def _center_row(g, sleep):
     img = None
     for mv in moves:
         if mv == "top":
-            smart._drag(g, 0.68, 0.36, 0.68, 0.72); sleep(1.5)
+            smart._drag(g, 0.68, 0.43, 0.68, 0.74, 0.8); sleep(1.5)
         elif mv == "down":
-            smart._drag(g, 0.68, 0.70, 0.68, 0.42); sleep(1.5)
+            smart._drag(g, 0.68, 0.70, 0.68, 0.43, 0.8); sleep(1.5)
         img = g.screenshot()
         bx = _boxes(g, img)
         row = next((b for b in bx if "resource center" in b[3] or "resource centre" in b[3]), None)
@@ -251,9 +251,13 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
         return "retry"
     row = _center_row(g, sleep)
     if not row:
-        log("  ! resource_point: 'Alliance Resource Center' not found on the Territory page (frame rp_territory)")
-        _close(g, sleep)
-        return "retry"
+        img = g.screenshot()
+        if isinstance(_build_button(g, kind, img), tuple) or _stands(_boxes(g, img)):
+            row = (0.5, 0.0, None, img)                      # the cards show (the row is rolled away): they decide
+        else:
+            log("  ! resource_point: 'Alliance Resource Center' not found on the Territory page (frame rp_territory)")
+            _close(g, sleep)
+            return "retry"
     rx, ry, cnt, img = row
     log(f"  resource_point: Alliance Resource Center reads {cnt[0] if cnt else '?'}/{cnt[1] if cnt else '?'}")
     if cnt and cnt[0] > 0:
