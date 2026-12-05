@@ -185,88 +185,105 @@ def goto_xy(g, sleep, x, y):
     return True
 
 
+def _filter_header(img):
+    """The 'Filter' header of the map's left panel -> (score, y, open?)."""
+    import cv2
+    import numpy as np
+    tpl = cv2.imread(os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin_templates", "baulur_filter_hdr.png"))
+    H, W = img.shape[:2]
+    k = W / 946.0
+    if abs(k - 1) > 0.03:
+        tpl = cv2.resize(tpl, None, fx=k, fy=k)
+    reg = img[:int(0.4 * H), :int(0.12 * W)]
+    r = cv2.matchTemplate(cv2.cvtColor(reg, cv2.COLOR_BGR2GRAY), cv2.cvtColor(tpl, cv2.COLOR_BGR2GRAY), cv2.TM_CCOEFF_NORMED)
+    _mn, mx, _l, loc = cv2.minMaxLoc(r)
+    y = loc[1] + tpl.shape[0] / 2.0
+    tri = img[int(y - 6 * k):int(y + 6 * k), int(84 * k):int(100 * k)].min(axis=2)
+    ys, _xs = np.where(tri > 200)
+    opened = None
+    if len(ys) > 4:
+        rows = {}
+        for yy in ys:
+            rows[yy] = rows.get(yy, 0) + 1
+        ks = sorted(rows)
+        opened = sum(rows[q] for q in ks[-2:]) > sum(rows[q] for q in ks[:2])
+    return float(mx), y / H, opened
+
+
 def filter_panel(g, img=None):
-    """At the farthest zoom the map shows 'Battle List' / 'Filter' on the left -> the y of 'Barbarian Stronghold'."""
-    import smart
+    """The y of the 'Barbarian Stronghold' checkbox when the Filter panel is on screen and open, else None."""
     img = g.screenshot() if img is None else img
-    h, w = img.shape[:2]
-    boxes = smart._ocr_boxes(img[int(0.05 * h):int(0.62 * h), :int(0.13 * w)], "baulur_filter.png", 2.5)
-    txt = " ".join(b[4].lower() for b in boxes)
-    if "filter" not in txt and "barbarian" not in txt and "markers" not in txt:
+    sc, y, opened = _filter_header(img)
+    if sc < 0.75 or not opened:
         return None
-    for b in boxes:
-        if "barbar" in b[4].lower() or "strongh" in b[4].lower():
-            return (int(0.05 * h) + (b[1] + b[3]) / 2.0 / 2.5) / h if False else (0.05 + ((b[1] + b[3]) / 2.0) / h)
-    return 0.306
+    return y + 0.177
 
 
 def zoom_max(g, sleep):
-    """Scroll out until the Filter panel shows (the farthest zoom). True when it does."""
+    """Scroll out to the farthest zoom (the panel shows 'Battle List' above 'Filter'). True when there."""
     import pyautogui
     import random
-    for attempt in range(3):
+    for attempt in range(4):
         sx, sy = g.to_screen(0.5 + random.uniform(-0.02, 0.02), 0.5 + random.uniform(-0.02, 0.02))
         pyautogui.moveTo(sx - 30, sy - 20); sleep(0.2)
         pyautogui.moveTo(sx, sy); sleep(0.3)
         for i in range(8):
-            pyautogui.scroll(-5 * 120); sleep(0.9)
+            pyautogui.scroll(-5 * 120); sleep(0.8)
         sleep(1.5)
-        if filter_panel(g) is not None:
+        sc, y, _o = _filter_header(g.screenshot())
+        if sc >= 0.75 and y > 0.11:
             return True
     return False
 
 
-def zoom_in(g, sleep, steps=8):
+def zoom_in(g, sleep, steps=16):
     import pyautogui
     sx, sy = g.to_screen(0.5, 0.5)
     pyautogui.moveTo(sx - 20, sy); sleep(0.2)
     pyautogui.moveTo(sx, sy); sleep(0.3)
     for i in range(int(steps)):
-        pyautogui.scroll(5 * 120); sleep(0.9)
+        pyautogui.scroll(5 * 120); sleep(0.7)
     sleep(1.5)
 
 
 def stronghold_on(g, sleep):
-    """Ticks 'Barbarian Stronghold' in the Filter panel when it is not ticked (green tick = on)."""
+    """Opens the Filter panel when folded and ticks 'Barbarian Stronghold' when it is not ticked."""
     import cv2
-    yb = filter_panel(g)
-    if yb is None:
-        return False
     img = g.screenshot()
+    sc, y, opened = _filter_header(img)
+    if sc < 0.75:
+        return False
+    if not opened:
+        g.click_rel(0.06, y); sleep(1.5)
+        img = g.screenshot()
+        sc, y, opened = _filter_header(img)
+        if not opened:
+            return False
+    yb = y + 0.177
     H, W = img.shape[:2]
-    box = img[int((yb - 0.02) * H):int((yb + 0.02) * H), int(0.005 * W):int(0.032 * W)]
+    box = img[int((yb - 0.018) * H):int((yb + 0.018) * H), int(0.008 * W):int(0.030 * W)]
     hsv = cv2.cvtColor(box, cv2.COLOR_BGR2HSV)
-    green = float(((hsv[..., 0] > 40) & (hsv[..., 0] < 85) & (hsv[..., 1] > 120) & (hsv[..., 2] > 120)).mean())
-    if green < 0.15:
-        g.click_rel(0.018, yb); sleep(2.0)
+    green = float(((hsv[..., 0] > 35) & (hsv[..., 0] < 85) & (hsv[..., 1] > 140) & (hsv[..., 2] > 140)).mean())
+    if green < 0.12:
+        g.click_rel(0.019, yb); sleep(2.0)
         log("    baulur: 'Barbarian Stronghold' ticked in the map filter")
     return True
 
 
 def explore5(g, sleep):
     import smart
-    ok = goto_xy(g, sleep, 885, 284)
-    img = g.screenshot(); _shot(g, "baulur_e5_goto.png", img)
-    log(f"  baulur explore5: went to 885,284 ({ok})")
-    smart.recover_screen(g)
-    z = zoom_max(g, sleep)
-    log(f"  baulur explore5: farthest zoom {z}")
-    if z:
-        stronghold_on(g, sleep)
-        img = g.screenshot(); _shot(g, "baulur_e5_max_a.png", img)
-        log(f"  baulur explore5: camps at 885,284 {camp_icons(img)}")
+    shots = []
+    for i, (x, y) in enumerate(((885, 284), (785, 284), (885, 384))):
         zoom_in(g, sleep)
-        goto_xy(g, sleep, 785, 284)
+        goto_xy(g, sleep, x, y)
+        if i == 0:
+            _shot(g, "baulur_e5_goto.png")
         smart.recover_screen(g)
-        if zoom_max(g, sleep):
-            img = g.screenshot(); _shot(g, "baulur_e5_max_b.png", img)
-            log(f"  baulur explore5: camps at 785,284 {camp_icons(img)}")
-        zoom_in(g, sleep)
-        goto_xy(g, sleep, 885, 384)
-        smart.recover_screen(g)
-        if zoom_max(g, sleep):
-            img = g.screenshot(); _shot(g, "baulur_e5_max_c.png", img)
-            log(f"  baulur explore5: camps at 885,384 {camp_icons(img)}")
-        zoom_in(g, sleep)
+        z = zoom_max(g, sleep)
+        st = stronghold_on(g, sleep) if z else False
+        sleep(1.5)
+        img = g.screenshot(); _shot(g, f"baulur_e6_{x}_{y}.png", img)
+        log(f"  baulur explore5: {x},{y}: farthest zoom {z}, filter {st}, camps {camp_icons(img)}")
+    zoom_in(g, sleep)
     smart.recover_screen(g)
     return True
