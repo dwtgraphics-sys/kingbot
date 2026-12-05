@@ -1634,6 +1634,13 @@ def _do_action(g, req):
         elif do == "test_alert":                                 # TASK-18: dashboard "Send test alert"
             ok = alerts.fire("test", "رسالة تجريبية من لوحة التحكم — التنبيهات تعمل", screenshot=True, wait=True)
             log("  test alert " + ("sent" if ok else "not sent"))
+        elif do == "close_game":                                 # v613 (owner): close the game while the bot is paused
+            import subprocess
+            log("  closing the game client (dashboard request) - the bot stays paused")
+            for exe in ("MASS.exe", "UnityCrashHandler64.exe"):
+                subprocess.run(["taskkill", "/f", "/im", exe], capture_output=True, timeout=30)
+            ctl.write_status(state="paused", task="the game is closed (owner's request)")
+            smart.notify("info", "أُغلقت اللعبة بطلب من لوحة التحكم — البوت موقوف")
         elif do == "restart_game":                               # MOD-03: assistant quick server control
             ctl.write_status(state="working", task="restarting the game (from the dashboard)")
             log("  restarting the game client (dashboard request)")
