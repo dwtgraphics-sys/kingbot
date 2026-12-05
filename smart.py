@@ -10189,6 +10189,8 @@ SMART["march_probe"] = march_probe
 def attack_baulur(g, sleep, explore=False, steps=4):
     """v587: Attack Baulur (baulur.py)."""
     import baulur
+    if explore == 2:
+        return baulur.explore2(g, sleep)
     if explore:
         return baulur.explore(g, sleep, steps)
     return baulur.run(g, sleep) if hasattr(baulur, "run") else True

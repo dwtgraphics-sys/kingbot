@@ -30,3 +30,72 @@ def explore(g, sleep, steps=4):
     if not smart._in_city(g):
         press_key("space"); sleep(5)
     return True
+
+
+def camp_icons(img):
+    """Yellow camp triangles on a zoomed-out map (Filter: Barbarian Stronghold) -> [(x, y)] relative."""
+    import cv2
+    import numpy as np
+    H, W = img.shape[:2]
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (22, 150, 200), (34, 255, 255))
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    n, _l, st, ce = cv2.connectedComponentsWithStats(m)
+    out = []
+    k = W / 946.0
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        if 8 * k <= w <= 40 * k and 4 * k <= h <= 22 * k and w >= h and a >= 18 * k * k:
+            cx, cy = ce[i][0] / W, ce[i][1] / H
+            if cx < 0.19 and cy < 0.70:                      # the Filter panel's own legend icon
+                continue
+            out.append((round(float(cx), 4), round(float(cy), 4)))
+    return out
+
+
+def read_coords(g, img=None):
+    """'#3796 X:708 Y:678' at the top left of the map -> (kingdom, x, y) or None."""
+    import re
+    import smart
+    img = g.screenshot() if img is None else img
+    h, w = img.shape[:2]
+    try:
+        t = " ".join(b[4] for b in smart._ocr_boxes(img[:int(0.045 * h), :int(0.30 * w)], "map_coords.png", 3.0))
+    except Exception:
+        t = ""
+    m = re.search(r"#?\s*(\d{3,5})\D{1,4}X\s*[:;.]?\s*(\d{1,4})\D{0,4}Y\s*[:;.]?\s*(\d{1,4})", t.replace("O", "0"), re.I)
+    if not m:
+        log(f"    baulur: coordinates not read ('{t[:40]}')")
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
+def explore2(g, sleep, zoom=10):
+    """The coordinate window, the fully zoomed-out map and its Filter panel - photographed, nothing attacked."""
+    import pyautogui
+    import smart
+    from common import press_key
+    if smart._in_city(g):
+        press_key("space"); sleep(6)
+    img = g.screenshot()
+    log(f"  baulur explore2: coordinates {read_coords(g, img)}")
+    g.click_rel(0.085, 0.022); sleep(2.5)
+    _shot(g, "baulur_e2_coordwin.png")
+    smart.recover_screen(g)
+    if smart._in_city(g):
+        press_key("space"); sleep(6)
+    sx, sy = g.to_screen(0.5, 0.5)
+    pyautogui.moveTo(sx, sy)
+    for i in range(int(zoom)):
+        pyautogui.scroll(-5 * 120); sleep(1.5)
+    sleep(1.5)
+    img = g.screenshot()
+    _shot(g, "baulur_e2_max.png", img)
+    h, w = img.shape[:2]
+    boxes = smart._ocr_boxes(img[int(0.05 * h):int(0.75 * h), :int(0.22 * w)], "baulur_filter.png", 2.0)
+    log("  baulur explore2: left panel " + " | ".join(f"{b[4]}@{b[1]:.0f}" for b in boxes)[:300])
+    log(f"  baulur explore2: camps seen {camp_icons(img)}")
+    press_key("space"); sleep(5)
+    if not smart._in_city(g):
+        press_key("space"); sleep(5)
+    return True
