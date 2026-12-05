@@ -453,3 +453,187 @@ def survey(g, sleep, kingdom=None):
     except Exception:
         pass
     return True
+
+
+# ------------------------------------------------------------------ visiting a camp / attacking
+STATE_FILE = os.path.join(BASE, "baulur_state.json")
+
+
+def skulls(img):
+    """The red hexagon with a white skull under a standing Ironhand Baulur -> [(x, y)] relative."""
+    import cv2
+    import numpy as np
+    H, W = img.shape[:2]
+    k = W / 946.0
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    red = (((hsv[..., 0] < 9) | (hsv[..., 0] > 172)) & (hsv[..., 1] > 150) & (hsv[..., 2] > 140)).astype(np.uint8)
+    white = (img.min(axis=2) > 200).astype(np.uint8)
+    n, _l, st, _c = cv2.connectedComponentsWithStats(cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)))
+    out = []
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        if not (14 * k <= w <= 30 * k and 14 * k <= h <= 32 * k):
+            continue
+        cy = (y + h / 2) / H
+        if cy < 0.08 or cy > 0.86:
+            continue
+        m, _l2, s2, _c2 = cv2.connectedComponentsWithStats(white[y:y + h, x:x + w])
+        if m < 2:
+            continue
+        j = max(range(1, m), key=lambda q: s2[q][4])
+        bw, bh, ba = s2[j][2], s2[j][3], s2[j][4]
+        if ba >= 0.08 * w * h and 0.75 <= bw / max(1, bh) <= 1.6 and bw >= 0.3 * w:
+            out.append(((x + w / 2) / W, cy))
+    return sorted(out, key=lambda p: abs(p[0] - 0.5) + abs(p[1] - 0.5))
+
+
+def _popup_text(g, img=None):
+    import smart
+    img = g.screenshot() if img is None else img
+    h, w = img.shape[:2]
+    try:
+        return " ".join(b[4] for b in smart._ocr_boxes(img[int(0.15 * h):int(0.85 * h), int(0.2 * w):int(0.8 * w)],
+                                                      "baulur_popup.png", 2.0))
+    except Exception:
+        return ""
+
+
+def _popup_xy(t):
+    import re
+    m = re.search(r"X\s*[:;.]?\s*(\d{1,4})\D{0,4}Y\s*[:;.]?\s*(\d{1,4})", t)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def _send(g, sleep, q):
+    """ATTACK pressed: New Troop -> the queue's commanders / troops -> MARCH. True when the army left."""
+    import smart
+    nt = g.find_image("btn_new_troop", 0.78)
+    if not nt:
+        log("    baulur: no free march slot (New Troop missing)")
+        return False
+    g.click_rel(*nt[0]); sleep(3)
+    ty = [str(x) for x in (q.get("types") or []) if str(x) in ("infantry", "cavalry", "archer", "siege")]
+    n = int(q.get("limit") or 0) if q.get("limit_on") and len(ty) == 1 else 0
+    c1, c2 = str(q.get("commander1") or ""), str(q.get("commander2") or "")
+    try:
+        smart._build_army(g, sleep, 0, c1, c2, ty[0] if len(ty) == 1 else "", n)
+    except Exception as e:
+        log(f"    (baulur: the army was not set: {e!r})")
+    m = g.find_image("btn_march", 0.78)
+    if not m:
+        _shot(g, "baulur_nomarch.png")
+        smart.recover_screen(g)
+        return False
+    g.click_rel(*m[0]); sleep(3)
+    if g.find_image("btn_march", 0.78):
+        _shot(g, "baulur_march_stuck.png")
+        smart.recover_screen(g)
+        return False
+    return True
+
+
+def visit(g, sleep, x, y, q=None, dry=False):
+    """Goes to a camp. Returns {'state': 'sent'|'standing'|'gone'|'refused'|'fail', 'xy': (x, y), 'text': ...}."""
+    import smart
+    zoom_in(g, sleep)
+    if not goto_xy(g, sleep, x, y):
+        return {"state": "fail"}
+    smart.recover_screen(g)
+    sleep(1.0)
+    img = g.screenshot()
+    sk = [p for p in skulls(img) if abs(p[0] - 0.5) < 0.30 and abs(p[1] - 0.5) < 0.38]
+    if not sk:
+        _shot(g, f"baulur_gone_{x}_{y}.png", img)
+        return {"state": "gone"}
+    sx, sy = sk[0]
+    g.click_rel(sx, sy - 0.045); sleep(2.5)
+    img = g.screenshot()
+    t = _popup_text(g, img)
+    if "baulur" not in t.lower():
+        g.click_rel(sx, sy); sleep(2.5)                       # the marker itself
+        img = g.screenshot()
+        t = _popup_text(g, img)
+    _shot(g, f"baulur_popup_{x}_{y}.png", img)
+    xy = _popup_xy(t)
+    if "baulur" not in t.lower():
+        smart.recover_screen(g)
+        return {"state": "fail", "text": t[:80]}
+    a = g.find_image("btn_attack_red", 0.75, img=img)
+    if not a:
+        smart.recover_screen(g)
+        return {"state": "gone", "xy": xy, "text": t[:80]}
+    if dry or q is None:
+        smart.recover_screen(g)
+        return {"state": "standing", "xy": xy}
+    g.click_rel(*a[0][:2]); sleep(3)
+    t2 = _popup_text(g).lower()
+    if "pass" in t2 or "cannot" in t2 or "territor" in t2:
+        _shot(g, f"baulur_refused_{x}_{y}.png")
+        smart.recover_screen(g)
+        return {"state": "refused", "xy": xy, "text": t2[:80]}
+    ok = _send(g, sleep, q)
+    return {"state": "sent" if ok else "fail", "xy": xy}
+
+
+def _state():
+    import json
+    try:
+        return json.load(open(STATE_FILE, encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def run(g, sleep, queues=None, round_wait_min=10, chain_next=True, kingdom=None, dry_run=False, **_ignored):
+    """Attack Baulur: one army per queue that is on, at the nearest camps whose Baulur stands."""
+    import json
+    import smart
+    d = _load_camps()
+    kd = str(kingdom or (list(d)[0] if len(d) == 1 else "3796"))
+    camps = [tuple(c) for c in (d.get(kd) or {}).get("camps") or []]
+    if not camps:
+        log(f"  - attack_baulur: no camps saved for kingdom {kd} yet - the kingdom is surveyed first")
+        survey(g, sleep, kd)
+        camps = [tuple(c) for c in (_load_camps().get(kd) or {}).get("camps") or []]
+        if not camps:
+            return True
+    st = _state()
+    now = time.time()
+    if now < float(st.get("round_until") or 0):
+        log("  - attack_baulur: waiting after the last round until "
+            + time.strftime("%H:%M", time.localtime(float(st["round_until"]))))
+        return True
+    qs = [q for q in (queues or []) if isinstance(q, dict) and q.get("on")] or [{}]
+    skip = st.setdefault("skip", {})
+    last = st.get("last") or [600, 600]
+    todo = [c for c in camps if float(skip.get(f"{c[0]},{c[1]}", 0)) < now]
+    log(f"  attack_baulur: kingdom {kd}: {len(camps)} camps, {len(todo)} to look at, {len(qs)} army queue(s)")
+    sent, looked = 0, 0
+    qi = 0
+    while todo and qi < len(qs) and looked < 12:
+        c = min(todo, key=lambda p: abs(p[0] - last[0]) + abs(p[1] - last[1]))
+        todo.remove(c)
+        looked += 1
+        r = visit(g, sleep, c[0], c[1], qs[qi], dry=dry_run)
+        key = f"{c[0]},{c[1]}"
+        log(f"    attack_baulur: camp {key}: {r.get('state')}" + (f" (Baulur at {r['xy'][0]},{r['xy'][1]})" if r.get("xy") else ""))
+        last = list(c)
+        if r["state"] == "sent":
+            sent += 1; qi += 1
+            skip[key] = now + 9 * 3600                       # beaten -> back in about 9 hours
+        elif r["state"] == "standing":
+            qi += 1
+        elif r["state"] == "gone":
+            skip[key] = now + 45 * 60
+        elif r["state"] == "refused":
+            skip[key] = now + 24 * 3600                      # outside the alliance's open passes
+        if r["state"] == "fail" and looked >= 3 and not sent:
+            break
+    st["last"] = last
+    if not todo or looked >= 12:
+        st["round_until"] = now + max(0, int(round_wait_min or 0)) * 60
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(st, f)
+    zoom_in(g, sleep)
+    smart.recover_screen(g)
+    log(f"  attack_baulur: {sent} army(ies) sent, {looked} camp(s) looked at")
+    return True

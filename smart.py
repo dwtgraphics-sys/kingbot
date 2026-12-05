@@ -10186,22 +10186,20 @@ def march_probe(g, sleep):
 SMART["march_probe"] = march_probe
 
 
-def attack_baulur(g, sleep, explore=False, steps=4, survey=False, kingdom=None):
-    """v587: Attack Baulur (baulur.py)."""
+def attack_baulur(g, sleep, explore=False, steps=4, survey=False, kingdom=None, queues=None, round_wait_min=10,
+                  chain_next=True, wait_on=False, wait_min=5, dry_run=False, visit=None):
+    """v596: Attack Baulur (baulur.py) - survey of the kingdom's camps, then one army per queue."""
     import baulur
     if survey:
         return baulur.survey(g, sleep, kingdom)
+    if visit:
+        r = baulur.visit(g, sleep, int(visit[0]), int(visit[1]), None, dry=True)
+        log(f"  attack_baulur: test visit {visit}: {r}")
+        return True
     if explore == 5:
         return baulur.explore5(g, sleep)
-    if explore == 4:
-        return baulur.explore4(g, sleep)
-    if explore == 3:
-        return baulur.explore3(g, sleep)
-    if explore == 2:
-        return baulur.explore2(g, sleep)
-    if explore:
-        return baulur.explore(g, sleep, steps)
-    return baulur.run(g, sleep) if hasattr(baulur, "run") else True
+    return baulur.run(g, sleep, queues=queues, round_wait_min=round_wait_min, chain_next=chain_next,
+                      kingdom=kingdom, dry_run=dry_run)
 
 
 SMART["attack_baulur"] = attack_baulur
