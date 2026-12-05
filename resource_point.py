@@ -212,6 +212,21 @@ def _green_check(img):
     return x0 + cen[best][0] / W, y0 + cen[best][1] / H
 
 
+def _place_button(g, img):
+    """The BUILD of the placement card next to the ghost building -> (x, y) when blue, 'grey' when the
+    game refuses the spot, None when not seen."""
+    import cv2
+    H, W = img.shape[:2]
+    for b in _boxes(g, img):
+        if b[3].strip().startswith("build") and 0.1 < b[0] < 0.9 and 0.2 < b[1] < 0.9:
+            x0, x1 = int((b[0] - 0.05) * W), int((b[0] + 0.05) * W)
+            y0, y1 = int((b[1] - 0.02) * H), int((b[1] + 0.02) * H)
+            hsv = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+            blue = cv2.inRange(hsv, (95, 110, 140), (112, 255, 255)).mean() / 255.0
+            return (b[0], b[1]) if blue > 0.25 else "grey"
+    return None
+
+
 def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", marker_text="", force=False, only_char="", **_ignored):
     import smart
     import baulur
@@ -291,6 +306,7 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
         log(f"  ! resource_point: the camera did not go to {x},{y}")
         return "retry"
     smart.recover_screen(g)
+    _dbg("camera", g.screenshot())                           # where the camera stands before BUILD
     if not _territory(g, sleep):
         return "retry"
     img = g.screenshot()
@@ -311,9 +327,13 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
     g.click_rel(*b); sleep(4)
     img = g.screenshot()
     _dbg("placing", img)
-    ok = _green_check(img)
-    if not ok:
-        log("  ! resource_point: the placement's green check was not seen (frame rp_placing)")
+    ok = _place_button(g, img)
+    if ok is None:
+        log("  ! resource_point: the placement's BUILD button was not seen (frame rp_placing)")
+        smart.recover_screen(g)
+        return "retry"
+    if ok == "grey":
+        log("  - resource_point: the game greys BUILD here (the spot is not free alliance territory) - not placed (frame rp_placing)")
         smart.recover_screen(g)
         return "retry"
     g.click_rel(*ok); sleep(3)
