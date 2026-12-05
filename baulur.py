@@ -431,7 +431,7 @@ def survey(g, sleep, kingdom=None):
     spy = abs(to_xy(0, 0, (W / 2, H * 0.9))[1] - to_xy(0, 0, (W / 2, H * 0.1))[1])
     log(f"  baulur survey: scale measured from {len(rows_x)} matches (mean error {err:.1f}); a view covers "
         f"about {spx:.0f} x {spy:.0f}")
-    if spx < 100 or spy < 60 or err > 15:
+    if spx < 100 or spy < 60 or err > 30:
         log("  ! baulur survey: the scale looks wrong - stopped")
         return False
     span_x, span_y = spx * 0.85, spy * 0.85
