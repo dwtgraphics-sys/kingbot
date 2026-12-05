@@ -734,6 +734,24 @@ def _unknown_dialog(img):
         pass
 
 
+def entry_confirmation(g, img):
+    """v598 (5 Dec): 'ENTRY CONFIRMATION - The Preliminary is about to begin. Please proceed to the exam page...'
+    (Lyceum of Wisdom) has NO / YES and no X: recover_screen found nothing and the bot stayed stuck in the city.
+    The bot does not take exams: NO."""
+    try:
+        import smart as _sm
+        h, w = img.shape[:2]
+        head = " ".join(_sm._ocr_lines(img[int(0.25 * h):int(0.33 * h), int(0.35 * w):int(0.65 * w)],
+                                       "entry_conf.png", scale=2.0)).lower()
+        if "entry" not in head or "confirm" not in head:
+            return False
+        log("  ! 'Entry Confirmation' (Lyceum exam about to begin) was open - pressing NO")
+        g._click_absolute(0.411, 0.645); time.sleep(2)
+        return True
+    except Exception:
+        return False
+
+
 def recover_screen(g=None, tries=4):
     """Bring the game back to the plain city/map view: press NO on gem windows, use the BACK arrow,
     else ESC once. Returns True when the screen is clear."""
@@ -750,6 +768,8 @@ def recover_screen(g=None, tries=4):
         if welcome_back(g, img=img):                       # v453: the "Welcome Back" letter of a long-idle character
             continue
         if quit_mission_notice(g, img):                    # v478: "Quit current mission?" -> YES
+            continue
+        if entry_confirmation(g, img):                     # v598: Lyceum "The Preliminary is about to begin" -> NO
             continue
         chat = g.find_image("chat_close", 0.85, img=img)
         if chat:
