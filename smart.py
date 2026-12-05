@@ -9633,7 +9633,19 @@ def read_profile(g, sleep):
             strip = img[max(0, y - 5):y + int(0.032 * h), int(0.02 * w):int(0.28 * w)]
             val = img[max(0, y - 5):y + int(0.032 * h), int(0.12 * w):int(0.28 * w)]
             tries = []
-            for nm, fn in (("panel", lambda: _panel_value(img, y + int(0.012 * h))),
+            def _own():
+                # v585: the white bold number at the right of the row, read by the bot's own digit reader - the
+                # Windows OCR read the labels but none of the values (Power / Kill Points empty on the side panel)
+                import bar_digits
+                c = img[max(0, y - 5):y + int(0.032 * h), int(0.165 * w):int(0.272 * w)]
+                best = None
+                for th in (150, 160, 170, 180, 140):
+                    r = bar_digits.read_text(c, 0.5, th)
+                    if r and "/" not in r[0] and len(r[0]) >= 4 and (best is None or r[1] > best[1]):
+                        best = r
+                return best[0] if best else ""
+            for nm, fn in (("digits", _own),
+                           ("panel", lambda: _panel_value(img, y + int(0.012 * h))),
                            ("strip3", lambda: " ".join(b[4] for b in _ocr_boxes(strip, "pv1.png", scale=3.0))),
                            ("stripbin", lambda: _ocr_bin(strip, "pv2.png", thr=170, scale=2.0)),
                            ("val4", lambda: " ".join(b[4] for b in _ocr_boxes(val, "pv3.png", scale=4.0))),
