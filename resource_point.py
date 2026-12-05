@@ -213,6 +213,56 @@ def _green_check(img):
     return x0 + cen[best][0] / W, y0 + cen[best][1] / H
 
 
+def _top_xy(g, img):
+    """The coordinates in the map's top bar ('#3796 X:63 Y:66') -> (x, y) or None."""
+    import smart
+    H, W = img.shape[:2]
+    crop = img[0:int(0.04 * H), int(0.12 * W):int(0.30 * W)]
+    for t in (" ".join(b[4] for b in smart._ocr_boxes(crop, "rp_topxy.png", 3.0)),
+              smart._ocr_words(crop, "rp_topxy2.png", light=True, thr=170) or ""):
+        m = re.search(r"x\W{0,2}(\d{1,4})\D{1,4}y\W{0,2}(\d{1,4})", t.lower().replace(" ", ""))
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    return None
+
+
+def _goto(g, sleep, x, y):
+    """Camera to X/Y with the map's coordinate search, then check the top bar shows X/Y (2 tries)."""
+    import smart
+    import baulur
+    from common import press_key
+    for attempt in range(2):
+        if not smart.goto_map(g, sleep, "resource_point"):
+            return False
+        g.click_rel(0.19, 0.016); sleep(2)
+        img = g.screenshot()
+        _dbg("coords_dialog", img)
+        bx = _boxes(g, img)
+        lx = next((b for b in bx if b[3].strip() in ("x", "x:") and 0.2 < b[1] < 0.6), None)
+        ly = next((b for b in bx if b[3].strip() in ("y", "y:") and 0.2 < b[1] < 0.6), None)
+        fx = (lx[0] + 0.045, lx[1]) if lx else (0.497, 0.290)
+        fy = (ly[0] + 0.045, ly[1]) if ly else (0.580, 0.290)
+        g.click_rel(*fx); sleep(0.8)
+        baulur._type_digits(x, sleep)
+        g.click_rel(*fy); sleep(0.8)
+        baulur._type_digits(y, sleep)
+        sleep(0.4)
+        go = next((b for b in bx if b[3].strip() in ("go", "search", "ok") and 0.2 < b[1] < 0.7), None)
+        if go:
+            g.click_rel(go[0], go[1])
+        else:
+            g.click_rel(fy[0] + 0.052, fy[1])                # the magnifier right of the Y field
+        sleep(3.5)
+        img = g.screenshot()
+        at = _top_xy(g, img)
+        log(f"    resource_point: camera at {at} (wanted {x},{y})")
+        if at and abs(at[0] - x) <= 2 and abs(at[1] - y) <= 2:
+            return True
+        _dbg("camera", img)
+        smart.recover_screen(g)
+    return False
+
+
 def _place_button(g, img):
     """The BUILD of the placement card next to the ghost building -> (x, y) when blue, 'grey' when the
     game refuses the spot, None when not seen."""
@@ -303,11 +353,10 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
     _close(g, sleep)
 
     # 3) camera to X/Y, then BUILD -> the building is placed where the camera looks
-    if not baulur.goto_xy(g, sleep, x, y):
-        log(f"  ! resource_point: the camera did not go to {x},{y}")
+    if not _goto(g, sleep, x, y):
+        log(f"  ! resource_point: the camera did not go to {x},{y} (frames rp_coords_dialog, rp_camera)")
         return "retry"
     smart.recover_screen(g)
-    _dbg("camera", g.screenshot())                           # where the camera stands before BUILD
     if not _territory(g, sleep):
         return "retry"
     img = g.screenshot()
