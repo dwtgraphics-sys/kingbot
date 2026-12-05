@@ -1184,14 +1184,33 @@ def _shield_used(g, sleep, hours, why):
     return True
 
 
+def _hospital_free_pct(g, sleep):
+    """v609: free hospital space in % from the Queue Overview's 'Unit Healing' row (wounded / capacity), read now."""
+    try:
+        import queue_manager as _qm
+        q = _qm.scan(g, sleep, force=True, sections=("heal",))
+        recover_screen(g)
+        h = (q or {}).get("heal") or {}
+        w, c = h.get("wounded"), h.get("capacity")
+        if c:
+            return max(0.0, 100.0 * (float(c) - float(w or 0)) / float(c))
+    except Exception as e:
+        log(f"    (hospital not read: {e!r})")
+    return None
+
+
 def auto_shield(g, sleep, mode="on_attack", pct=20, react_scout=False, trigger_on_attack=True, trigger_on_scout=None,
-                shield_duration_hours=8, scheduled_shield_times=None):
+                shield_duration_hours=8, scheduled_shield_times=None, test_shield=False):
     """Check for an attack on the city and turn on a peace shield.
     Detection: red flashing border (needs two hits in a row). Hospital % mode is not built yet.
     TASK-04: trigger_on_attack / trigger_on_scout (a single red flash is enough - scouting flashes only briefly),
     shield_duration_hours 8 or 24, scheduled_shield_times ["HH:MM", ...] UTC (each at most once a day, within
     10 minutes after the time). Uses only shields in the bag; an urgent alert goes to the dashboard + Telegram."""
     import time as _t, cv2, datetime
+    if test_shield:                                          # v609: the owner allowed ONE test shield from the bag
+        log("  auto_shield: test - one peace shield from the bag (owner's permission, 5 Dec)")
+        _shield_used(g, sleep, 8, "تجربة بإذن المالك")
+        return True
     if trigger_on_scout is None:
         trigger_on_scout = bool(react_scout)
     hours = 24 if str(shield_duration_hours) == "24" else 8
@@ -1233,8 +1252,14 @@ def auto_shield(g, sleep, mode="on_attack", pct=20, react_scout=False, trigger_o
         if trigger_on_scout:
             need = 1
         if ATTACK_STATE["hits"] >= need and now - ATTACK_STATE["shielded_at"] > 1800 and now > SHIELD_STATE["active_until"] - 600:
-            if mode == "hospital_pct":
-                log("  auto_shield: hospital % mode is not ready yet - using the shield on attack instead")
+            if mode == "hospital_pct" and not (trigger_on_scout and need == 1 and ATTACK_STATE["hits"] < 2):
+                free = _hospital_free_pct(g, sleep)
+                if free is not None and free > float(pct or 20):
+                    log(f"  auto_shield: attack seen, the hospital still has {free:.0f}% free (shield at {pct}% or less) - no shield yet")
+                    ATTACK_STATE["hits"] = 0
+                    return True
+                log("  auto_shield: " + (f"the hospital has only {free:.0f}% free" if free is not None
+                                         else "the hospital could not be read") + " - shield")
             if _shield_used(g, sleep, hours, "تحذير أحمر: هجوم أو تجسس" if need == 1 else "هجوم على المدينة"):
                 ATTACK_STATE["shielded_at"] = now
             ATTACK_STATE["hits"] = 0
