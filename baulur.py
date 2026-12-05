@@ -267,17 +267,16 @@ def zoom_max(g, sleep):
 
 
 def zoom_in(g, sleep, steps=16):
-    """Back to the closest map zoom - only on the map (scrolling in the city zoomed the city in, 5 Dec)."""
-    import pyautogui
+    """Back to the normal map zoom: from the far kingdom view, scrolling in did not come back (5 Dec) - the city
+    and the map again (SPACE twice) always give the normal zoom."""
     import smart
-    if not smart._on_map(g):
+    from common import press_key
+    if not smart._on_map(g) and _filter_header(g.screenshot())[0] < 0.75:
         return
-    sx, sy = g.to_screen(0.5, 0.5)
-    pyautogui.moveTo(sx - 20, sy); sleep(0.2)
-    pyautogui.moveTo(sx, sy); sleep(0.3)
-    for i in range(max(int(steps), 26)):                      # all the way in: the coordinate bar is only
-        pyautogui.scroll(5 * 120); sleep(0.45)               # at (0.19, 0.02) at the close zoom
-    sleep(1.5)
+    press_key("space"); sleep(5)
+    if smart.what_screen(g) != "city":
+        smart.ensure_screen(g, sleep, "city")
+    smart.goto_map(g, sleep, "attack_baulur")
 
 
 def stronghold_on(g, sleep):
