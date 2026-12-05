@@ -1,5 +1,6 @@
 """v587: Attack Baulur (Ironhand Baulur, the boss of the barbarian camps) - first step: learn what the map shows."""
 import os
+import time
 
 from common import log, BASE
 
@@ -50,6 +51,26 @@ def camp_icons(img):
             if (0.045 < cx < 0.185 and 0.08 < cy < 0.70) or cy < 0.07 or cx > 0.875 or cy > 0.86:
                 continue                                     # Filter panel legend, top bar, army list, bottom buttons
             out.append((round(float(cx), 4), round(float(cy), 4)))
+    return out
+
+
+def far_camps(img):
+    """Camp marks at the farthest zoom: tiny yellow triangles (about 5 x 3 px at 946 wide) -> [(px, py)] in pixels."""
+    import cv2
+    H, W = img.shape[:2]
+    k = W / 946.0
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (24, 170, 180), (33, 255, 255))
+    n, _l, st, ce = cv2.connectedComponentsWithStats(m)
+    out = []
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        if 3 * k <= w <= 9 * k and 1 <= h <= 6 * k and a >= 4:
+            cx, cy = ce[i]
+            fx, fy = cx / W, cy / H
+            if (fx < 0.115 and 0.05 < fy < 0.47) or fy < 0.04 or (fy > 0.86 and (fx < 0.08 or fx > 0.70)):
+                continue                                     # the Filter panel, top bar, corner buttons
+            out.append((float(cx), float(cy)))
     return out
 
 
@@ -227,9 +248,9 @@ def zoom_max(g, sleep):
         sx, sy = g.to_screen(0.5 + random.uniform(-0.02, 0.02), 0.5 + random.uniform(-0.02, 0.02))
         pyautogui.moveTo(sx - 30, sy - 20); sleep(0.2)
         pyautogui.moveTo(sx, sy); sleep(0.3)
-        for i in range(8):
-            pyautogui.scroll(-5 * 120); sleep(0.8)
-        sleep(1.5)
+        for i in range(22):                                  # always all the way out: the scale must be the same
+            pyautogui.scroll(-5 * 120); sleep(0.45)
+        sleep(2.0)
         sc, y, _o = _filter_header(g.screenshot())
         if sc >= 0.75 and y > 0.11:
             return True
@@ -286,4 +307,126 @@ def explore5(g, sleep):
         log(f"  baulur explore5: {x},{y}: farthest zoom {z}, filter {st}, camps {camp_icons(img)}")
     zoom_in(g, sleep)
     smart.recover_screen(g)
+    return True
+
+
+# ------------------------------------------------------------------ survey: every camp of the kingdom
+CAMPS_FILE = os.path.join(BASE, "baulur_camps.json")
+
+
+def _load_camps():
+    import json
+    try:
+        return json.load(open(CAMPS_FILE, encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_camps(d):
+    import json
+    with open(CAMPS_FILE, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+
+
+def _view(g, sleep, x, y, name=None):
+    """Go to x,y, zoom all the way out, make sure camps are shown -> camp marks in pixels (or None)."""
+    import smart
+    zoom_in(g, sleep)
+    if not goto_xy(g, sleep, x, y):
+        return None
+    smart.recover_screen(g)
+    if not zoom_max(g, sleep):
+        log(f"    baulur survey: {x},{y}: the farthest zoom was not reached")
+        return None
+    stronghold_on(g, sleep)
+    sleep(1.2)
+    img = g.screenshot()
+    if name:
+        _shot(g, name, img)
+    return far_camps(img), img.shape[1], img.shape[0]
+
+
+def _shift(a, b, tol=3.0):
+    """The pixel shift d (dx, dy) that maps most points of a onto points of b (b ~ a + d)."""
+    best, score = None, 0
+    for (ax, ay) in a:
+        for (bx, by) in b:
+            dx, dy = bx - ax, by - ay
+            n = sum(1 for (px, py) in a if any(abs(px + dx - qx) <= tol and abs(py + dy - qy) <= tol for (qx, qy) in b))
+            if n > score:
+                best, score = (dx, dy), n
+    return best, score
+
+
+def survey(g, sleep, kingdom=None):
+    """Finds every Baulur camp of the kingdom from the farthest zoom with the 'Barbarian Stronghold' filter, and
+    saves their coordinates in baulur_camps.json under the kingdom number. The scale is measured first."""
+    import smart
+    kd = str(kingdom or "")
+    if not kd:
+        try:
+            kd = str(smart.read_kingdom() if hasattr(smart, "read_kingdom") else "")
+        except Exception:
+            kd = ""
+    kd = kd or "3796"
+    c0 = (600, 600)
+    v0 = _view(g, sleep, *c0, name="baulur_sv_0.png")
+    vx = _view(g, sleep, c0[0] + 150, c0[1], name="baulur_sv_x.png")
+    vy = _view(g, sleep, c0[0], c0[1] + 150, name="baulur_sv_y.png")
+    if not (v0 and vx and vy):
+        log("  ! baulur survey: the scale views failed")
+        return False
+    (p0, W, H), (px, _w, _h), (py, _w2, _h2) = v0, vx, vy
+    dX, nX = _shift(p0, px)
+    dY, nY = _shift(p0, py)
+    if not dX or not dY or nX < 3 or nY < 3:
+        log(f"  ! baulur survey: the scale could not be measured ({len(p0)}/{len(px)}/{len(py)} marks, matches {nX}/{nY})")
+        return False
+    # moving the camera +150 in X moves every mark by dX on screen (marks move the other way)
+    ax = (-dX[0] / 150.0, -dX[1] / 150.0)                   # pixels per +1 X
+    ay = (-dY[0] / 150.0, -dY[1] / 150.0)                   # pixels per +1 Y
+    det = ax[0] * ay[1] - ax[1] * ay[0]
+    if abs(det) < 1e-4:
+        log(f"  ! baulur survey: bad scale {ax} {ay}")
+        return False
+    log(f"  baulur survey: scale - one unit of X = {ax[0]:.2f},{ax[1]:.2f} px, of Y = {ay[0]:.2f},{ay[1]:.2f} px "
+        f"(matched {nX} and {nY} marks)")
+    def to_xy(cx, cy, p):
+        u, v = p[0] - W / 2.0, p[1] - H / 2.0
+        X = (u * ay[1] - v * ay[0]) / det
+        Y = (v * ax[0] - u * ax[1]) / det
+        return cx + X, cy + Y
+    span_x = W / max(0.2, abs(ax[0])) * 0.8
+    span_y = H / max(0.2, abs(ay[1])) * 0.8
+    xs = [int(span_x / 2)]
+    while xs[-1] + span_x / 2 < 1199:
+        xs.append(int(min(1199 - span_x / 2 + 40, xs[-1] + span_x)))
+    ys = [int(span_y / 2)]
+    while ys[-1] + span_y / 2 < 1199:
+        ys.append(int(min(1199 - span_y / 2 + 40, ys[-1] + span_y)))
+    log(f"  baulur survey: {len(xs) * len(ys)} views (x {xs}, y {ys})")
+    found = []
+    for cy in ys:
+        for cx in xs:
+            v = _view(g, sleep, cx, cy, name=f"baulur_sv_{cx}_{cy}.png")
+            if not v:
+                continue
+            n0 = len(found)
+            for p in v[0]:
+                X, Y = to_xy(cx, cy, p)
+                if 0 <= X <= 1199 and 0 <= Y <= 1199 and not any(abs(X - a) < 8 and abs(Y - b) < 8 for a, b in found):
+                    found.append((X, Y))
+            log(f"    baulur survey: view {cx},{cy}: {len(v[0])} marks, {len(found) - n0} new")
+    zoom_in(g, sleep)
+    smart.recover_screen(g)
+    d = _load_camps()
+    d[kd] = {"at": time.strftime("%Y-%m-%d %H:%M"), "scale": [ax, ay],
+             "camps": sorted([[int(round(a)), int(round(b))] for a, b in found])}
+    _save_camps(d)
+    log(f"  baulur survey: kingdom {kd}: {len(found)} camps saved")
+    try:
+        import control
+        control.CITY["baulur_camps"] = {"kingdom": kd, "count": len(found), "at": d[kd]["at"]}
+    except Exception:
+        pass
     return True
