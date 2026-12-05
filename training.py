@@ -559,6 +559,42 @@ def _storehouse_notice(g, sleep):
     return None
 
 
+def bag_covers(g, sleep, need):
+    """v616 (City Tasks, owner: 'only when they cover all of it'): open each short resource's Replenish list, add
+    up the OWNED packs (amount x owned, scrolling down to the gem rows) and close it again. True only when every
+    short resource is covered. Nothing is used here."""
+    import smart
+    for nm, want in (need or {}).items():
+        x = RES_TOP.get(nm)
+        if not x or not want:
+            continue
+        g.click_rel(x, 0.022); sleep(2.5)
+        img = g.screenshot()
+        if "replenish" not in qm.window_title(g, img):
+            log(f"    bag check: {nm}: the Replenish Resources window did not open")
+            smart.recover_screen(g)
+            return False
+        seen, total = set(), 0
+        for _ in range(8):
+            rows, buy = _res_rows(g, img, nm)
+            for r in rows:
+                if r["name"] not in seen:
+                    seen.add(r["name"]); total += r["amount"] * max(1, int(r.get("owned") or 1))
+            if buy or total >= want:
+                break
+            smart._drag(g, *qm.rel(g, -40, 45), *qm.rel(g, -40, -30), 1.1); sleep(1.2)
+            img2 = g.screenshot()
+            if [r["name"] for r in _res_rows(g, img2, nm)[0]] == [r["name"] for r in rows]:
+                break
+            img = img2
+        qm.close_window(g, sleep)
+        smart.recover_screen(g)
+        log(f"    bag check: {nm}: owned packs {total:,} for {int(want):,} missing")
+        if total < want:
+            return False
+    return True
+
+
 def fill_resources(g, sleep, need, max_items=40):
     """Bag items for the resources that are short. The amount in the top bar opens the game's own
     'Replenish Resources' list. Only packs the account OWNS are used (blue USE button); the rows further down

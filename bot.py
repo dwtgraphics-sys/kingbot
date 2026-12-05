@@ -15,6 +15,7 @@ try:
     import smart
     import claude_channel
     import queue_manager
+    import city                                         # v616: City Tasks
     import automation
     import alerts
     import events_today
@@ -1377,7 +1378,7 @@ BADGE_OF = {"mails": "mail", "read_mail": "mail",
 BADGE_RUN = {}
 
 
-RUN_TASK_OK = ("read_city_hall", "build_new", "rally_fort", "attack_barbarians", "chain_barbarians", "gather", "tavern", "merchant", "alliance_help", "collect_city",
+RUN_TASK_OK = ("city_upgrade", "city_research", "repair_wall", "read_city_hall", "build_new", "rally_fort", "attack_barbarians", "chain_barbarians", "gather", "tavern", "merchant", "alliance_help", "collect_city",
                "vip_chests", "train_troops", "train", "attack_baulur", "auto_shield", "fill_pass", "conduct_watch", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center", "research", "daily_objectives", "events", "read_commanders", "gather_gems")
 NO_GAME_ACTIONS = ("conduct_resume", "purge_characters", "install_obs", "update_now")
 
@@ -1555,7 +1556,7 @@ def _do_action(g, req):
             ctl.write_status(state="working", task="reading the Queue Overview")
             queue_manager.scan(g, sleep, force=True)           # v352: "read now" always reads the panel
         elif do == "queue_manager":                              # v197: run the queue task now (dashboard / test)
-            t = next((x for x in queue_tasks(list((ctl.data or {}).get("tasks") or []))
+            t = next((x for x in city.expand(queue_tasks(list((ctl.data or {}).get("tasks") or [])))
                       if x.get("routine") == "queue_manager"), {})
             if isinstance(req.get("opts"), dict):                 # a one-off test with other switches
                 t = dict(t, **req["opts"])
@@ -1692,7 +1693,7 @@ def _do_action(g, req):
             ok_args = set(inspect.signature(fn).parameters)
             kw = {k: v for k, v in params.items() if k in ok_args}
             if not kw:                                           # v526: "test now" plays the task as it is set in the dashboard
-                tk = next((x for x in ((ctl.data or {}).get("tasks") or []) if x.get("routine") == routine), None) or {}
+                tk = next((x for x in city.expand(list((ctl.data or {}).get("tasks") or [])) if x.get("routine") == routine), None) or {}
                 kw = {k: v for k, v in tk.items() if k in ok_args and k not in ("g", "sleep")}
             log(f"  run_task: {routine} once now ({len(kw)} option(s) from the dashboard)")
             _daycheck(routine, fn(g, sleep, **kw))
@@ -1813,7 +1814,7 @@ def get_game():
 
 TASK_STATE_FILE = os.path.join(BASE, "task_state.json")
 # activities that run on their own timer: a random interval between two numbers (minutes)
-DEFAULT_EVERY = {"conduct_watch": [110, 130], "collect_city": [30, 60], "daily_objectives": [480, 480], "alliance_tech": [120, 120], "alliance_gifts": [120, 180],
+DEFAULT_EVERY = {"city_upgrade": [20, 30], "city_research": [30, 45], "repair_wall": [30, 45], "conduct_watch": [110, 130], "collect_city": [30, 60], "daily_objectives": [480, 480], "alliance_tech": [120, 120], "alliance_gifts": [120, 180],
                  "tavern": [8, 10], "sunset_canyon": [120, 180], "hunt_guardians": [60, 90], "merchant": [30, 45],
                  "heal": [30, 45], "research": [30, 45], "build_upgrade": [30, 45], "upgrade_city_hall": [30, 45], "read_mail": [20, 30], "read_profile": [60, 90], "read_characters": [720, 720], "read_marches": [15, 20], "materials": [60, 90], "read_commanders": [10080, 10080], "events": [120, 150]}
 DAILY_ONCE = {"vip_chests", "tavern_legendary", "read_commanders"}   # v505 (owner): commanders once a game day per character
@@ -2424,6 +2425,7 @@ def one_round(settings):
             tasks.append({"routine": "hunt_guardians", "times": 1, "enabled": True,
                           "max_attacks": int(eh.get("guardians_max_attacks") or 2)})
     tasks = queue_tasks(tasks)                               # v197: one Queue Overview task
+    tasks = city.expand(tasks)                               # v616: City Tasks -> its own routines
     tasks = day_order(tasks, settings)                       # v331: each day of the week its own order
     tasks = march_priority(tasks, settings.get("march_control") or {})   # TASK-06
     smart.MARCH_CONTROL.clear(); smart.MARCH_CONTROL.update(settings.get("march_control") or {})
@@ -2684,7 +2686,10 @@ def one_round(settings):
             if os.path.exists(PANEL_PAUSE):
                 log("Paused from the Kingbot panel.")
                 return
-            if _tasks_sig(ctl.data) != ROUND_SIG[0]:         # v396: the activities list was changed in the dashboard -
+            if smart.conduct_stopped():                      # v616: a Conduct stop ends the round at once (it used
+                log("Conduct safety stop - the rest of this round is skipped.")   # to run the remaining tasks)
+                return
+            if _tasks_sig(ctl.data) != ROUND_SIG[0]:        # v396: the activities list was changed in the dashboard -
                 log("Activities changed in the dashboard - starting a new round with the new list now.")
                 return                                       # no waiting for the old round to finish
         sleep(t.get("pause_after", 3))

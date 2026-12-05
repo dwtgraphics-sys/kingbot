@@ -1559,6 +1559,7 @@ BUILDING_WORDS = {
     "city_hall": ("city hall", "قاعة المدينة"),
     "watchtower": ("watchtower", "برج المراقبة"),
     "scout_camp": ("scout camp", "scouts camp", "معسكر الكشافة", "الكشافة"),
+    "wall": ("city wall", "wall", "سور المدينة", "السور"),                          # v616: City Tasks
 }
 
 # v159: the game's command list names the TROOP being trained, not the building.
@@ -7907,7 +7908,7 @@ def _upgrade_window(g):
         for b in bs:
             if re.fullmatch(r"\W*go\W*", b[4].strip(), re.I):
                 gos.append(((X0 + (b[0] + b[2]) / 2) / w, (Y0 + (b[1] + b[3]) / 2) / h, txt))
-        if re.search(r"\blv\.?\s*\d|level\s*\d", txt, re.I):
+        if re.search(r"\blv\.?\s*\d|level\s*\d", txt, re.I) or re.search(r"\d\s*[KMB]?\s*/\s*\d", txt, re.I):   # v616: + 'have / need'
             lines.append(txt)
     up = g.find_image("btn_upgrade_blue", 0.8, img=img)
     up = up[0] if up else None
@@ -7917,6 +7918,34 @@ def _upgrade_window(g):
             b = max(hits, key=lambda b: b[1])
             up = ((X0 + (b[0] + b[2]) / 2) / w, (Y0 + (b[1] + b[3]) / 2) / h)
     return title, lines, gos, up
+
+
+UPG_LAST = {}        # v616: the last upgrade window - title, depth, the short resources (City Tasks)
+
+
+def _upg_short(lines):
+    """v616: requirement lines 'have / need' whose have < need -> {resource: missing}. The resource of a line is the
+    one whose top-bar amount equals 'have' (the window shows the stock you have)."""
+    import control, training
+    res = dict(control.RESOURCES or {})
+    out = {}
+    for ln in lines or []:
+        for a, b in re.findall(r"([\d][\d,\.]*\s*[KMB]?)\s*/\s*([\d][\d,\.]*\s*[KMB]?)", ln, re.I):
+            have, need = training._amount(a), training._amount(b)
+            if not have or not need or have >= need:
+                continue
+            best = None
+            for k in ("food", "wood", "stone", "gold"):
+                v = res.get(k)
+                try:
+                    v = float(v)
+                except Exception:
+                    continue
+                if v and abs(v - have) <= max(0.06 * have, 1500) and (best is None or abs(v - have) < best[1]):
+                    best = (k, abs(v - have))
+            if best:
+                out[best[0]] = int(need - have)
+    return out
 
 
 def _press_upgrade_on_selected(g, sleep, who, depth=0):
@@ -7936,6 +7965,11 @@ def _press_upgrade_on_selected(g, sleep, who, depth=0):
     g.click_rel(*spot); sleep(3)
     title, lines, gos, up = _upgrade_window(g)
     log(f"    upgrade window '{title[:40]}': needs {lines[:6]}" + (f" - {len(gos)} not met (GO)" if gos else " - all met"))
+    UPG_LAST.clear(); UPG_LAST.update({"title": title, "depth": depth, "lines": lines[:10]})
+    try:
+        UPG_LAST["short"] = _upg_short(lines)
+    except Exception:
+        UPG_LAST["short"] = {}
     if "city hall" in title.lower() or who == "City Hall":
         m = re.search(r"(\d{1,2})", title)
         lv = control.CITY.get("city_hall_level")
