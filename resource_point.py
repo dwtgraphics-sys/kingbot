@@ -167,7 +167,11 @@ def _open_kinds(g, sleep, rx, ry, kind):
                          for b in bx):
             break
         row = next((b for b in bx if "resource center" in b[3] or "resource centre" in b[3]), None)
-        opened = any("safe harbor" in b[3] or "granary" in b[3] or "wood lot" in b[3] or "mother lode" in b[3] for b in bx)
+        flags = next((b for b in bx if "alliance flags" in b[3] or "resource points" in b[3]), None)
+        if row:                                              # closed = the next row sits right under it
+            opened = not (flags and 0 < flags[1] - row[1] < 0.09)
+        else:
+            opened = any("safe harbor" in b[3] or "granary" in b[3] or "wood lot" in b[3] or "mother lode" in b[3] for b in bx)
         if row and not opened and taps < 1:                  # once: a second tap would close it again
             g.click_rel(0.45, row[1]); sleep(2.5); taps += 1   # the row is closed: open it
         else:
