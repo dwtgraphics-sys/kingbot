@@ -109,6 +109,20 @@ def _count(img, cy):
             m = re.search(r"(\d)[/l|I\\](\d)", t) or re.fullmatch(r"(\d)[17](4)", t)
             if m:
                 return int(m.group(1)), int(m.group(2))
+    try:                                                     # black text on a white sheet, whole line
+        import cv2
+        crop = img[int((cy - 0.026) * H):int((cy + 0.026) * H), int(0.60 * W):int(0.78 * W)]
+        gr = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        _, bw = cv2.threshold(gr, 165, 255, cv2.THRESH_BINARY_INV)
+        bw = cv2.copyMakeBorder(bw, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
+        t = " ".join(b[4] for b in smart._ocr_boxes(cv2.cvtColor(bw, cv2.COLOR_GRAY2BGR), "rp_count2.png", 3.0))
+        t = t.replace(" ", "").replace("O", "0").replace("o", "0")
+        m = re.search(r"(\d)[/l|I\\](\d)", t) or re.search(r"(\d)[17](4)", t)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+        log(f"    resource_point: count text '{t[:20]}'")
+    except Exception as e:
+        log(f"    (resource_point: count reader: {e!r})")
     return None
 
 
@@ -136,8 +150,8 @@ def _open_kinds(g, sleep, rx, ry, kind):
                          (b[3].strip().startswith("build") or "unlocked" in b[3] or re.search(r"x\s*[:;.]\s*\d", b[3]))
                          for b in bx):
             break
-        pyautogui.moveTo(*g.to_screen(0.5, 0.62))
-        pyautogui.scroll(-15 * 120); sleep(2)
+        import smart
+        smart._drag(g, 0.68, 0.70, 0.68, 0.42); sleep(1.8)   # the list rolls by dragging (the wheel barely moves it)
         img = g.screenshot()
         bx = _boxes(g, img)
     return img, bx
