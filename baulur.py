@@ -126,3 +126,36 @@ def explore3(g, sleep, zoom=14):
     _shot(g, "baulur_e3_coordtap.png")
     smart.recover_screen(g)
     return True
+
+
+def explore4(g, sleep, zoom=14):
+    import pyautogui
+    import smart
+    if not smart.goto_map(g, sleep, "attack_baulur"):
+        return True
+    g.click_rel(0.19, 0.021); sleep(2.5)
+    img = g.screenshot(); _shot(g, "baulur_e4_coordwin.png", img)
+    h, w = img.shape[:2]
+    bx = smart._ocr_boxes(img[int(0.15 * h):int(0.85 * h), int(0.2 * w):int(0.8 * w)], "baulur_cw.png", 2.0)
+    log("  baulur explore4: coordinate window " + " | ".join(b[4] for b in bx)[:300])
+    smart.recover_screen(g)
+    if not smart.goto_map(g, sleep, "attack_baulur"):
+        return True
+    sx, sy = g.to_screen(0.5, 0.5)
+    pyautogui.moveTo(sx, sy)
+    for i in range(int(zoom)):
+        pyautogui.scroll(-5 * 120); sleep(1.2)
+    sleep(2)
+    g.click_rel(0.018, 0.306); sleep(2.5)
+    img = g.screenshot(); _shot(g, "baulur_e4_filter.png", img)
+    camps = camp_icons(img)
+    log(f"  baulur explore4: camps seen after ticking Barbarian Stronghold {camps}")
+    if camps:
+        c = min(camps, key=lambda p: abs(p[0] - 0.5) + abs(p[1] - 0.5))
+        g.click_rel(*c); sleep(3)
+        _shot(g, "baulur_e4_tap1.png")
+        sleep(3)
+        img = g.screenshot(); _shot(g, "baulur_e4_tap2.png", img)
+        log(f"  baulur explore4: tapped the camp at {c}")
+    smart.recover_screen(g)
+    return True
