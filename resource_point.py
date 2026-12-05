@@ -83,6 +83,8 @@ def _center_row(g, sleep):
             if cnt is None:
                 m = re.search(r"(\d)\s*/\s*(\d)", row[3])
                 cnt = (int(m.group(1)), int(m.group(2))) if m else None
+            if cnt is None:
+                cnt = _count(img, row[1])
             return row[0], row[1], cnt, img
         if i == 3:
             _dbg("territory", img)
@@ -90,6 +92,38 @@ def _center_row(g, sleep):
         pyautogui.moveTo(*g.to_screen(0.5, 0.62))           # over the list (moved, never clicked: a tap opens a row)
         pyautogui.scroll(-5 * 120); sleep(2)
     return None
+
+
+def _count(img, cy):
+    """The small 'N/4' at the right end of the row (white on blue): its own crop, word by word, upscaled."""
+    import smart
+    H, W = img.shape[:2]
+    for x0, x1 in ((0.66, 0.765), (0.60, 0.79)):
+        crop = img[int((cy - 0.024) * H):int((cy + 0.024) * H), int(x0 * W):int(x1 * W)]
+        for thr in (170, 150, 195):
+            try:
+                t = smart._ocr_words(crop, "rp_count.png", light=True, thr=thr) or ""
+            except Exception:
+                t = ""
+            t = t.replace(" ", "").replace("O", "0").replace("o", "0")
+            m = re.search(r"(\d)[/l|I\\](\d)", t) or re.fullmatch(r"(\d)[17](4)", t)
+            if m:
+                return int(m.group(1)), int(m.group(2))
+    return None
+
+
+def _stands(bx):
+    """A card of the opened Resource Center shows 'X:.. Y:..' (and no BUILD) when a point already stands."""
+    return any(re.search(r"x\s*[:;.]\s*\d+.*y\s*[:;.]\s*\d+", b[3]) for b in bx if b[1] > 0.35)
+
+
+def _open_kinds(g, sleep, rx, ry):
+    """Tap the Resource Center row, then roll the list down so its cards show. -> screenshot."""
+    import pyautogui
+    g.click_rel(rx, ry); sleep(2.5)
+    pyautogui.moveTo(*g.to_screen(0.5, 0.62))
+    pyautogui.scroll(-5 * 120); sleep(2)
+    return g.screenshot()
 
 
 def _build_button(g, kind, img):
@@ -180,8 +214,11 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
         return "retry"
 
     # 2) the kinds: is BUILD shown under the chosen kind? (no BUILD at all = no Construction right)
-    g.click_rel(rx, ry); sleep(2.5)
-    img = g.screenshot()
+    img = _open_kinds(g, sleep, rx, ry)
+    if _stands(_boxes(g, img)):
+        log("  - resource_point: a resource point already stands (its X/Y show on the card) - nothing to place")
+        _close(g, sleep)
+        return True
     b = _build_button(g, kind, img)
     if not isinstance(b, tuple):
         _dbg("kinds", img)
@@ -204,8 +241,8 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
     if not row:
         _close(g, sleep)
         return "retry"
-    g.click_rel(row[0], row[1]); sleep(2.5)
-    b = _build_button(g, kind, g.screenshot())
+    img = _open_kinds(g, sleep, row[0], row[1])
+    b = _build_button(g, kind, img)
     if not isinstance(b, tuple):
         _close(g, sleep)
         return "retry"
