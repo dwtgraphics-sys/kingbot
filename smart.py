@@ -1145,29 +1145,51 @@ def _red_border_ratio(img):
 
 
 def use_peace_shield(g, sleep, hours=8):
-    """Items (I) > Boosts > 8-hour (else 24-hour) Peace Shield > USE. Returns True when USE was pressed.
-    TASK-04: hours=24 tries the 24-hour shield first. Only shields already in the bag - never bought with gems."""
+    """Items (I) > Boosts > the shortest Peace Shield in the bag > USE. Returns True when USE was pressed.
+    v611: the tabs and the X sit at y 0.147 (the old 0.235 tapped an item). Each Boosts item is tapped and its name
+    read on the right ('8-Hour Peace Shield'); only an item with 'Owned: N' and the blue USE is used - never gems."""
     import cv2
-    from common import BASE
+    import re as _re
+    from common import BASE, close_gem_dialogs
     press_key("i"); sleep(3)
-    cv2.imwrite(os.path.join(BASE, "claude_out", "shield_items0.png"), g.screenshot())
-    g.click_rel(0.432, 0.235); sleep(2)                      # Boosts tab
-    cv2.imwrite(os.path.join(BASE, "claude_out", "shield_items1.png"), g.screenshot())
+    g.click_rel(0.433, 0.147); sleep(2)                      # BOOSTS tab
+    img = g.screenshot()
+    cv2.imwrite(os.path.join(BASE, "claude_out", "shield_boosts.png"), img)
+    H, W = img.shape[:2]
+    xs = [0.176, 0.262, 0.349, 0.435, 0.522, 0.609]
+    ys = [0.276, 0.414, 0.551, 0.688]
+    found = []
+    for r_, y in enumerate(ys):
+        for c_, x in enumerate(xs):
+            g.click_rel(x, y); sleep(0.9)
+            im = g.screenshot()
+            t = " ".join(_ocr_lines(im[int(0.41 * H):int(0.47 * H), int(0.68 * W):int(0.875 * W)], "shield_title.png", scale=2.0))
+            o = " ".join(_ocr_lines(im[int(0.70 * H):int(0.75 * H), int(0.68 * W):int(0.875 * W)], "shield_owned.png", scale=2.0))
+            if "shield" in t.lower() and "peace" in t.lower():
+                m = _re.search(r"(\d+)\s*-?\s*(hour|day)", t, _re.I)
+                hrs = (int(m.group(1)) * (24 if m.group(2).lower() == "day" else 1)) if m else 999
+                own = int(_re.sub(r"\D", "", o) or 0) if "own" in o.lower() else 0
+                found.append((hrs, x, y, t.strip(), own))
+                log(f"    shield: '{t.strip()}' in the bag ({o.strip()})")
     done = False
-    for name in (("shield_24h", "shield_8h") if int(hours or 8) == 24 else ("shield_8h", "shield_24h")):
-        hits = g.find_image(name, 0.85)
-        if not hits:
-            continue
-        g.click_rel(*hits[0]); sleep(1.5)
-        if not g.find_image("title_peace_shield", 0.85):
-            continue
-        use = g.find_image("btn_use", 0.8)
-        if use:
-            g.click_rel(*use[0]); sleep(2.5)
-            done = True
-            break
-    g.click_rel(0.863, 0.235); sleep(1.5)                   # close the items window
-    log("  auto_shield: PEACE SHIELD USED" if done else "  ! auto_shield: no peace shield found in the bag")
+    usable = sorted(f for f in found if f[4] > 0)
+    if usable:
+        hrs, x, y, t, own = usable[0]
+        g.click_rel(x, y); sleep(1.2)
+        im = g.screenshot()
+        cv2.imwrite(os.path.join(BASE, "claude_out", "shield_pick.png"), im)
+        use = g.find_image("btn_use", 0.8, img=im)
+        if use and use[0][0] > 0.68:
+            g.click_rel(*use[0][:2]); sleep(2.5)
+            if close_gem_dialogs(g):
+                log("  ! auto_shield: a 'spend gems' window appeared - answered NO")
+            else:
+                done = True
+                cv2.imwrite(os.path.join(BASE, "claude_out", "shield_after.png"), g.screenshot())
+                log(f"  auto_shield: '{t}' used (had {own})")
+    g.click_rel(0.863, 0.148); sleep(1.5)                   # close the items window
+    if not done:
+        log("  ! auto_shield: no peace shield found in the bag" + (f" (seen: {[f[3] for f in found]})" if found else ""))
     return done
 
 
