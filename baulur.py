@@ -203,6 +203,9 @@ def goto_xy(g, sleep, x, y):
     if not smart.goto_map(g, sleep, "attack_baulur"):
         return False
     g.click_rel(0.19, 0.021); sleep(1.8)
+    if _filter_header(g.screenshot())[0] >= 0.75:            # still zoomed out: the tap missed the coordinate bar
+        log("    baulur: still zoomed out - the coordinates were not typed")
+        return False
     g.click_rel(0.497, 0.290); sleep(0.8)
     _type_digits(x, sleep)
     g.click_rel(0.580, 0.290); sleep(0.8)
@@ -272,8 +275,8 @@ def zoom_in(g, sleep, steps=16):
     sx, sy = g.to_screen(0.5, 0.5)
     pyautogui.moveTo(sx - 20, sy); sleep(0.2)
     pyautogui.moveTo(sx, sy); sleep(0.3)
-    for i in range(int(steps)):
-        pyautogui.scroll(5 * 120); sleep(0.7)
+    for i in range(max(int(steps), 26)):                      # all the way in: the coordinate bar is only
+        pyautogui.scroll(5 * 120); sleep(0.45)               # at (0.19, 0.02) at the close zoom
     sleep(1.5)
 
 
