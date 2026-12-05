@@ -151,7 +151,7 @@ MARCH_GROUPS = {"rallies": ("rally_fort", "join_rally"), "gathering": ("gather_g
                 "barbarians": ("attack_barbarians", "chain_barbarians")}
 
 
-MARCH_ROUTINES = {"rally_fort", "join_rally", "gather_gems", "gather", "attack_barbarians", "chain_barbarians", "hunt_guardians"}
+MARCH_ROUTINES = {"fill_pass", "rally_fort", "join_rally", "gather_gems", "gather", "attack_barbarians", "chain_barbarians", "hunt_guardians"}
 DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
@@ -1368,7 +1368,7 @@ BADGE_RUN = {}
 
 
 RUN_TASK_OK = ("read_city_hall", "build_new", "rally_fort", "attack_barbarians", "chain_barbarians", "gather", "tavern", "merchant", "alliance_help", "collect_city",
-               "vip_chests", "train_troops", "train", "attack_baulur", "auto_shield", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center", "research", "daily_objectives", "events", "read_commanders", "gather_gems")
+               "vip_chests", "train_troops", "train", "attack_baulur", "auto_shield", "fill_pass", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center", "research", "daily_objectives", "events", "read_commanders", "gather_gems")
 NO_GAME_ACTIONS = ("conduct_resume", "purge_characters", "install_obs", "update_now")
 
 
@@ -2328,7 +2328,7 @@ def _unknown_routine(name):
         pass
 
 
-FIELD_TASKS = {"gather", "gather_gems", "rally_fort", "join_rally", "attack_barbarians", "chain_barbarians", "hunt_guardians", "scout"}
+FIELD_TASKS = {"fill_pass", "gather", "gather_gems", "rally_fort", "join_rally", "attack_barbarians", "chain_barbarians", "hunt_guardians", "scout"}
 CONDUCT_LOGGED = [0.0]
 
 

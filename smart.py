@@ -10270,3 +10270,12 @@ def attack_baulur(g, sleep, explore=False, steps=4, survey=False, kingdom=None, 
 
 
 SMART["attack_baulur"] = attack_baulur
+
+
+def fill_pass(g, sleep, queues=None, **kw):
+    """v612: Fill Pass (fillpass.py) - reinforce a pass / alliance flag / fortress, one army per queue (max 2)."""
+    import fillpass
+    return fillpass.run(g, sleep, queues=queues)
+
+
+SMART["fill_pass"] = fill_pass
