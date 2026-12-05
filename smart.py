@@ -8708,7 +8708,8 @@ def conduct_trend(score, save=True):
     ch = conduct_char()
     chars = d.get("chars")
     if not isinstance(chars, dict):
-        chars = {ch: {k: d[k] for k in ("score", "at", "history") if k in d}} if "score" in d else {}
+        chars = {"_old": {k: d[k] for k in ("score", "at", "history") if k in d}} if "score" in d else {}
+        # the old single record cannot be given to a character safely (it was ArchLord's, the bot is on W85)
     c = chars.get(ch) or {}
     prev = c.get("score")
     try:
