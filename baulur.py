@@ -455,7 +455,7 @@ def survey(g, sleep, kingdom=None):
                 if not (0.12 * W < p[0] < 0.88 * W and 0.10 * H < p[1] < 0.90 * H):
                     continue
                 X, Y = to_xy(cx, cy, p)
-                if 0 <= X <= 1199 and 0 <= Y <= 1199 and not any(abs(X - a) < 8 and abs(Y - b) < 8 for a, b in found):
+                if 0 <= X <= 1199 and 0 <= Y <= 1199 and not any(abs(X - a) < 40 and abs(Y - b) < 40 for a, b in found):
                     found.append((X, Y))
             log(f"    baulur survey: view {cx},{cy}: {len(v[0])} marks, {len(found) - n0} new")
     zoom_in(g, sleep)
@@ -514,6 +514,22 @@ def _popup_text(g, img=None):
                                                       "baulur_popup.png", 2.0))
     except Exception:
         return ""
+
+
+def _popup_xy_digits(img, a):
+    """'X:886 Y:282' (grey on the light popup) above the ATTACK button at a -> (x, y) by the bot's digit reader."""
+    import bar_digits
+    H, W = img.shape[:2]
+    ax, ay = a[0], a[1]
+    for dy in (0, -3, 3, -6, 6):
+        y0, y1 = int((ay - 0.314) * H) + dy, int((ay - 0.286) * H) + dy
+        x0, x1 = int((ax - 0.019) * W), int((ax + 0.076) * W)
+        if y0 < 0 or x0 < 0:
+            continue
+        r = bar_digits.read_xy_any(255 - img[y0:y1, x0:x1])
+        if r and 0 <= r[0] <= 1199 and 0 <= r[1] <= 1199:
+            return r
+    return None
 
 
 def _popup_xy(t):
@@ -582,6 +598,7 @@ def visit(g, sleep, x, y, q=None, dry=False):
     if not a:
         smart.recover_screen(g)
         return {"state": "gone", "xy": xy, "text": t[:80]}
+    xy = _popup_xy_digits(img, a[0]) or xy
     if dry or q is None:
         smart.recover_screen(g)
         return {"state": "standing", "xy": xy}
@@ -616,9 +633,14 @@ def run(g, sleep, queues=None, round_wait_min=10, chain_next=True, kingdom=None,
         camps = [tuple(c) for c in (_load_camps().get(kd) or {}).get("camps") or []]
         if not camps:
             return True
+    merged = []
+    for c in camps:                                          # two marks of one camp from two survey views
+        if not any(abs(c[0] - m[0]) < 40 and abs(c[1] - m[1]) < 40 for m in merged):
+            merged.append(c)
+    camps = merged
     st = _state()
     now = time.time()
-    if now < float(st.get("round_until") or 0):
+    if now < float(st.get("round_until") or 0) and not dry_run:
         log("  - attack_baulur: waiting after the last round until "
             + time.strftime("%H:%M", time.localtime(float(st["round_until"]))))
         return True
@@ -637,6 +659,18 @@ def run(g, sleep, queues=None, round_wait_min=10, chain_next=True, kingdom=None,
         key = f"{c[0]},{c[1]}"
         log(f"    attack_baulur: camp {key}: {r.get('state')}" + (f" (Baulur at {r['xy'][0]},{r['xy'][1]})" if r.get("xy") else ""))
         last = list(c)
+        if r.get("xy") and (abs(r["xy"][0] - c[0]) > 1 or abs(r["xy"][1] - c[1]) > 1) and \
+                abs(r["xy"][0] - c[0]) < 60 and abs(r["xy"][1] - c[1]) < 60:
+            try:                                             # the camp's real place, read on the Baulur's popup
+                dd = _load_camps()
+                lst = dd[kd]["camps"]
+                if [c[0], c[1]] in lst:
+                    lst[lst.index([c[0], c[1]])] = [int(r["xy"][0]), int(r["xy"][1])]
+                    _save_camps(dd)
+                    skip.pop(key, None)
+                    key = f"{r['xy'][0]},{r['xy'][1]}"
+            except Exception:
+                pass
         if r["state"] == "sent":
             sent += 1; qi += 1
             skip[key] = now + 9 * 3600                       # beaten -> back in about 9 hours
