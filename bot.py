@@ -16,6 +16,7 @@ try:
     import claude_channel
     import queue_manager
     import city                                         # v616: City Tasks
+    import health_link                                  # v617: Account Health & Risk Mitigation
     import automation
     import alerts
     import events_today
@@ -60,6 +61,7 @@ def conduct_watch(g, sleep, notify_below=100, stop_below=80, **_opts):
                 return True
         smart.conduct_trend(v)
         smart.stat_set("conduct", v)                         # v410: the daily report shows the day's last score
+        health_link.record_score(v)                          # v617: account health (state machine + review days)
         try:                                                 # v614: the dashboard sees score, change, tier, guard
             import control as _cc
             (_cc.CITY.setdefault("profile", {}))["conduct"] = v
@@ -1380,7 +1382,7 @@ BADGE_RUN = {}
 
 RUN_TASK_OK = ("city_upgrade", "city_research", "repair_wall", "read_city_hall", "build_new", "rally_fort", "attack_barbarians", "chain_barbarians", "gather", "tavern", "merchant", "alliance_help", "collect_city",
                "vip_chests", "train_troops", "train", "attack_baulur", "auto_shield", "fill_pass", "conduct_watch", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center", "research", "daily_objectives", "events", "read_commanders", "gather_gems")
-NO_GAME_ACTIONS = ("conduct_resume", "purge_characters", "install_obs", "update_now")
+NO_GAME_ACTIONS = ("conduct_resume", "purge_characters", "install_obs", "update_now", "health_override", "health_clear_blacklist")
 
 
 def action_if_asked():
@@ -1574,6 +1576,8 @@ def _do_action(g, req):
             smart.purge_characters("dashboard")
         elif do == "conduct_resume":                               # URGENT-02: the owner resumes after a Conduct safety stop
             smart.conduct_clear("resumed from the dashboard")
+        elif do in ("health_override", "health_clear_blacklist"):  # v617: the operator's account-health buttons
+            health_link.action(do, req)
         elif do == "survey_city":                                  # v455: read every building and its level now
             ctl.write_status(state="working", task="city survey: reading the buildings and their levels")
             smart.survey_city(g, sleep, force=True)
@@ -2347,6 +2351,7 @@ def _unknown_routine(name):
 
 
 FIELD_TASKS = {"attack_baulur", "fill_pass", "gather", "gather_gems", "rally_fort", "join_rally", "attack_barbarians", "chain_barbarians", "hunt_guardians", "scout"}
+health_link.FIELD |= FIELD_TASKS | MARCH_ROUTINES        # v617: the risk matrix knows the field tasks
 CONDUCT_LOGGED = [0.0]
 
 
@@ -2426,6 +2431,8 @@ def one_round(settings):
                           "max_attacks": int(eh.get("guardians_max_attacks") or 2)})
     tasks = queue_tasks(tasks)                               # v197: one Queue Overview task
     tasks = city.expand(tasks)                               # v616: City Tasks -> its own routines
+    health_link.tick()                                       # v617: 24 h without a reading -> SAFE_MODE
+    health_link.publish()
     tasks = day_order(tasks, settings)                       # v331: each day of the week its own order
     tasks = march_priority(tasks, settings.get("march_control") or {})   # TASK-06
     smart.MARCH_CONTROL.clear(); smart.MARCH_CONTROL.update(settings.get("march_control") or {})
@@ -2473,6 +2480,8 @@ def one_round(settings):
             if why:
                 log(f"  - vip_shop: {why}")
                 continue
+        if name == "conduct_watch" and health_link.review_read_due():   # v617: read right after the 06:55 UTC review
+            state[name] = 0
         if not (name in BADGE_OF and time.time() - BADGE_RUN.get(name, 0) > 45 * 60):
             if name in DAILY_ONCE and state.get(daily_key(name)) == today:
                 log(f"  - {name}: already done today (game day {today})")
@@ -2530,6 +2539,10 @@ def one_round(settings):
         if name not in routines and name not in smart.SMART:
             _unknown_routine(name)
             continue
+        h_ok, h_why = health_link.allowed(name)              # v617: HALTED / blacklist / SAFE_MODE = city only
+        if not h_ok:
+            log(f"  - {name}: skipped - {h_why}")
+            continue
         rest = backoff_wait("task:" + name)                  # v396: it failed 3+ times in a row - it rests
         if rest > 0 and not RUN_NOW[0]:
             log(f"  - {name}: resting after repeated failures (next try at "
@@ -2560,6 +2573,7 @@ def one_round(settings):
             except Exception:
                 brain = None
             TASK_NOW[0], TASK_NOW[1] = time.time(), name
+            h_t0, ok = time.time(), None
             kb_guard.routine(name)
             ctl.write_status(state="working", task=f"{name} {n + 1}/{times}")
             try:
@@ -2632,6 +2646,8 @@ def one_round(settings):
                     except Exception:
                         pass
                 TASK_NOW[0] = 0.0        # v154: the task ended, the task watchdog is disarmed
+                health_link.record_task(name, h_t0, time.time(), ok)   # v617: minutes per character per UTC day
+                health_link.publish()
                 kb_guard.routine(None)
                 try:
                     import control as _c
