@@ -1147,8 +1147,12 @@ def _red_border_ratio(img):
 def use_peace_shield(g, sleep, hours=8):
     """Items (I) > Boosts > 8-hour (else 24-hour) Peace Shield > USE. Returns True when USE was pressed.
     TASK-04: hours=24 tries the 24-hour shield first. Only shields already in the bag - never bought with gems."""
+    import cv2
+    from common import BASE
     press_key("i"); sleep(3)
+    cv2.imwrite(os.path.join(BASE, "claude_out", "shield_items0.png"), g.screenshot())
     g.click_rel(0.432, 0.235); sleep(2)                      # Boosts tab
+    cv2.imwrite(os.path.join(BASE, "claude_out", "shield_items1.png"), g.screenshot())
     done = False
     for name in (("shield_24h", "shield_8h") if int(hours or 8) == 24 else ("shield_8h", "shield_24h")):
         hits = g.find_image(name, 0.85)
