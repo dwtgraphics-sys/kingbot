@@ -264,7 +264,11 @@ def zoom_max(g, sleep):
 
 
 def zoom_in(g, sleep, steps=16):
+    """Back to the closest map zoom - only on the map (scrolling in the city zoomed the city in, 5 Dec)."""
     import pyautogui
+    import smart
+    if not smart._on_map(g):
+        return
     sx, sy = g.to_screen(0.5, 0.5)
     pyautogui.moveTo(sx - 20, sy); sleep(0.2)
     pyautogui.moveTo(sx, sy); sleep(0.3)
@@ -337,6 +341,8 @@ def _save_camps(d):
 def _view(g, sleep, x, y, name=None):
     """Go to x,y, zoom all the way out, make sure camps are shown -> camp marks in pixels (or None)."""
     import smart
+    if not smart.goto_map(g, sleep, "attack_baulur"):
+        return None
     zoom_in(g, sleep)
     if not goto_xy(g, sleep, x, y):
         return None
@@ -535,6 +541,8 @@ def _send(g, sleep, q):
 def visit(g, sleep, x, y, q=None, dry=False):
     """Goes to a camp. Returns {'state': 'sent'|'standing'|'gone'|'refused'|'fail', 'xy': (x, y), 'text': ...}."""
     import smart
+    if not smart.goto_map(g, sleep, "attack_baulur"):
+        return {"state": "fail"}
     zoom_in(g, sleep)
     if not goto_xy(g, sleep, x, y):
         return {"state": "fail"}

@@ -10190,6 +10190,15 @@ def attack_baulur(g, sleep, explore=False, steps=4, survey=False, kingdom=None, 
                   chain_next=True, wait_on=False, wait_min=5, dry_run=False, visit=None):
     """v596: Attack Baulur (baulur.py) - survey of the kingdom's camps, then one army per queue."""
     import baulur
+    if explore == "unzoom":                                  # v597: undo the city zoom of the v596 test
+        import pyautogui
+        sx, sy = g.to_screen(0.5, 0.5)
+        pyautogui.moveTo(sx - 20, sy); sleep(0.2); pyautogui.moveTo(sx, sy); sleep(0.2)
+        for _ in range(16):
+            pyautogui.scroll(-5 * 120); sleep(0.5)
+        sleep(2)
+        log(f"  attack_baulur: city zoom put back (screen {what_screen(g)})")
+        return True
     if survey:
         return baulur.survey(g, sleep, kingdom)
     if visit:
