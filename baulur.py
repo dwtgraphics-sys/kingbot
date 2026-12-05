@@ -99,3 +99,30 @@ def explore2(g, sleep, zoom=10):
     if not smart._in_city(g):
         press_key("space"); sleep(5)
     return True
+
+
+def explore3(g, sleep, zoom=14):
+    import pyautogui
+    import smart
+    from common import press_key
+    if not smart.goto_map(g, sleep, "attack_baulur"):
+        return True
+    img = g.screenshot(); _shot(g, "baulur_e3_map.png", img)
+    log(f"  baulur explore3: coordinates {read_coords(g, img)}")
+    sx, sy = g.to_screen(0.5, 0.5)
+    pyautogui.moveTo(sx, sy)
+    for i in range(int(zoom)):
+        pyautogui.scroll(-5 * 120); sleep(1.2)
+    sleep(2)
+    img = g.screenshot(); _shot(g, "baulur_e3_max.png", img)
+    log(f"  baulur explore3: coordinates at max zoom {read_coords(g, img)}")
+    g.click_rel(0.018, 0.019); sleep(2.5)
+    img = g.screenshot(); _shot(g, "baulur_e3_blue.png", img)
+    h, w = img.shape[:2]
+    boxes = smart._ocr_boxes(img[int(0.05 * h):int(0.75 * h), :int(0.22 * w)], "baulur_filter.png", 2.0)
+    log("  baulur explore3: left panel " + " | ".join(f"{b[4]}@{b[1]:.0f}" for b in boxes)[:300])
+    log(f"  baulur explore3: camps seen {camp_icons(img)}")
+    g.click_rel(0.085, 0.019); sleep(2.5)
+    _shot(g, "baulur_e3_coordtap.png")
+    smart.recover_screen(g)
+    return True
