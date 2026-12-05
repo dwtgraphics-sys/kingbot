@@ -617,8 +617,14 @@ def visit(g, sleep, x, y, q=None, dry=False):
         c = min(icons, key=lambda q_: abs(q_[0] - 0.5) + abs(q_[1] - 0.42))
         g.click_rel(*c); sleep(2.5)
         p = _read_popup(g, sleep, x, y, "c")
+        if p is None:                                        # the tap centred the camp: its campfire opens the
+            _shot(g, f"baulur_icontap_{x}_{y}.png")          # Baulur's popup (standing, or the time until he returns)
+            img = g.screenshot()
+            sk = sorted(skulls(img), key=lambda s_: abs(s_[0] - 0.5) + abs(s_[1] - 0.47))
+            tap = (sk[0][0], sk[0][1] - 0.045) if sk and abs(sk[0][0] - 0.5) + abs(sk[0][1] - 0.47) < 0.35 else (0.497, 0.47)
+            g.click_rel(*tap); sleep(2.5)
+            p = _read_popup(g, sleep, x, y, "f")
         if p is None:
-            _shot(g, f"baulur_icontap_{x}_{y}.png")
             smart.recover_screen(g)
             _zoom_steps(g, sleep, -3, c)                     # in on the camp itself, then its skull
             img = g.screenshot()
@@ -632,8 +638,17 @@ def visit(g, sleep, x, y, q=None, dry=False):
                 smart.recover_screen(g)
                 return {"state": "fail"}
     if not p["alive"]:
+        import re
+        back = None
+        m = re.search(r"about\s*(\d+)\s*([hm])", p["text"], re.I)
+        if m:
+            back = int(m.group(1)) * (3600 if m.group(2).lower() == "h" else 60)
+        else:
+            m = re.search(r"(\d{1,2}):(\d{2}):(\d{2})", p["text"])
+            if m:
+                back = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
         smart.recover_screen(g)
-        return {"state": "gone", "xy": p["xy"], "text": p["text"][:80]}
+        return {"state": "gone", "xy": p["xy"], "back": back, "text": p["text"][:80]}
     if dry or q is None:
         smart.recover_screen(g)
         return {"state": "standing", "xy": p["xy"]}
@@ -712,7 +727,7 @@ def run(g, sleep, queues=None, round_wait_min=10, chain_next=True, kingdom=None,
         elif r["state"] == "standing":
             qi += 1
         elif r["state"] == "gone":
-            skip[key] = now + 45 * 60
+            skip[key] = now + (min(10 * 3600, r["back"]) if r.get("back") else 45 * 60)
         elif r["state"] == "nocamp":
             skip[key] = now + 6 * 3600                       # no camp seen there - looked at again later
         elif r["state"] == "refused":
