@@ -8672,22 +8672,93 @@ def conduct_stop(score, limit, why="", hours=0):
 CONDUCT_TREND_FILE = os.path.join(BASE, "conduct_trend.json")
 
 
+def conduct_char():
+    """v614: the character the Conduct readings belong to (each character has its own score)."""
+    try:
+        import control as _c
+        p = _c.CITY.get("profile") or {}
+        return str(p.get("name") or p.get("governor") or "").strip() or "_"
+    except Exception:
+        return "_"
+
+
+def conduct_tier(v):
+    """v614: one 0-100 scale everywhere (bot, status.json, dashboard)."""
+    try:
+        v = int(v)
+    except Exception:
+        return "unknown"
+    if v >= 100:
+        return "healthy_100"
+    if v >= 81:
+        return "recovering_81_99"
+    if v >= 61:
+        return "warn_61_80"
+    if v >= 41:
+        return "critical_below_61"
+    return "locked_below_41"
+
+
 def conduct_trend(score, save=True):
     """v397: remember each Conduct reading; returns (previous score or None, points lost since then).
-    A reading LOWER than the last one means the game has just punished the account - the one moment a pause
-    helps most. conduct_watch() turns the points lost into a cool-down (after reading the score a second time:
-    one misread digit must not send the bot to rest). save=False only compares."""
+    v614: kept PER CHARACTER - with several characters on one account, ArchLord's 86 was compared with W85's
+    reading. The old single record is used once as the first character's history."""
     import time as _t
     d = load_json(CONDUCT_TREND_FILE, {}) or {}
-    prev = d.get("score")
+    ch = conduct_char()
+    chars = d.get("chars")
+    if not isinstance(chars, dict):
+        chars = {ch: {k: d[k] for k in ("score", "at", "history") if k in d}} if "score" in d else {}
+    c = chars.get(ch) or {}
+    prev = c.get("score")
     try:
         prev = int(prev) if prev is not None else None
     except Exception:
         prev = None
+    delta = (score - prev) if prev is not None else 0
     if save:
-        hist = (d.get("history") or [])[-29:] + [{"t": _t.strftime("%Y-%m-%d %H:%M"), "score": score}]
-        save_json(CONDUCT_TREND_FILE, {"score": score, "at": _t.time(), "history": hist})
+        hist = (c.get("history") or [])[-59:] + [{"t": _t.strftime("%Y-%m-%d %H:%M"), "score": score}]
+        c.update({"score": score, "at": _t.time(), "history": hist, "last_delta": delta})
+        if delta < 0:
+            c["last_deduction_utc"] = _t.strftime("%Y-%m-%d %H:%M", _t.gmtime())
+        elif delta > 0:
+            c["last_gain_utc"] = _t.strftime("%Y-%m-%d %H:%M", _t.gmtime())
+        chars[ch] = c
+        save_json(CONDUCT_TREND_FILE, {"chars": chars, "score": score, "at": _t.time()})
     return prev, (prev - score if prev is not None and score < prev else 0)
+
+
+def conduct_info():
+    """v614: what the dashboard shows for the active character."""
+    d = load_json(CONDUCT_TREND_FILE, {}) or {}
+    c = ((d.get("chars") or {}).get(conduct_char())) or {}
+    g = (load_json(CONDUCT_GUARD_FILE, {}) or {}).get(conduct_char()) or {}
+    import time as _t
+    hold = float(g.get("field_until") or 0)
+    return {"conduct_score": c.get("score"), "last_delta": c.get("last_delta"),
+            "last_deduction_utc": c.get("last_deduction_utc"), "last_gain_utc": c.get("last_gain_utc"),
+            "penalty_tier": conduct_tier(c.get("score")) if c.get("score") is not None else "unknown",
+            "conduct_guard_state": "field_hold" if hold > _t.time() else "normal",
+            "field_hold_until_utc": _t.strftime("%Y-%m-%d %H:%M", _t.gmtime(hold)) if hold > _t.time() else None}
+
+
+CONDUCT_GUARD_FILE = os.path.join(BASE, "conduct_guard.json")
+
+
+def conduct_field_hold(hours, why=""):
+    """v614: field activities (gathering, barbarians, forts, rallies...) of THIS character wait `hours`."""
+    import time as _t
+    d = load_json(CONDUCT_GUARD_FILE, {}) or {}
+    ch = conduct_char()
+    until = max(float((d.get(ch) or {}).get("field_until") or 0), _t.time() + hours * 3600)
+    d[ch] = {"field_until": until, "why": why, "at": _t.strftime("%Y-%m-%d %H:%M")}
+    save_json(CONDUCT_GUARD_FILE, d)
+
+
+def conduct_field_held():
+    import time as _t
+    g = (load_json(CONDUCT_GUARD_FILE, {}) or {}).get(conduct_char()) or {}
+    return float(g.get("field_until") or 0) > _t.time()
 
 
 def conduct_clear(why=""):

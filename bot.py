@@ -59,6 +59,16 @@ def conduct_watch(g, sleep, notify_below=100, stop_below=80, **_opts):
                 return True
         smart.conduct_trend(v)
         smart.stat_set("conduct", v)                         # v410: the daily report shows the day's last score
+        try:                                                 # v614: the dashboard sees score, change, tier, guard
+            import control as _cc
+            (_cc.CITY.setdefault("profile", {}))["conduct"] = v
+            if lost > 0:
+                # a deduction: this character's field activities wait 72 hours (the game reviews each day once,
+                # around 06:55 UTC, and punished every day the bot gathered or attacked barbarians)
+                smart.conduct_field_hold(int(_opts.get("field_hold_hours") or 72), f"the score went down {prev} -> {v}")
+            _cc.CITY["conduct"] = smart.conduct_info()
+        except Exception as _e:
+            log(f"  conduct_watch: guard state not saved ({_e!r})")
     except Exception as e:
         log(f"  conduct_watch: trend not saved ({e!r})")
     if v <= lim:
@@ -2335,7 +2345,7 @@ def _unknown_routine(name):
         pass
 
 
-FIELD_TASKS = {"fill_pass", "gather", "gather_gems", "rally_fort", "join_rally", "attack_barbarians", "chain_barbarians", "hunt_guardians", "scout"}
+FIELD_TASKS = {"attack_baulur", "fill_pass", "gather", "gather_gems", "rally_fort", "join_rally", "attack_barbarians", "chain_barbarians", "hunt_guardians", "scout"}
 CONDUCT_LOGGED = [0.0]
 
 
@@ -2347,12 +2357,14 @@ def conduct_hold(settings):
         v = int(str((control.CITY.get("profile") or {}).get("conduct") or "").replace(",", "") or 0)
     except Exception:
         v = 0
-    lim = int((settings or {}).get("conduct_min") or 61)
-    if not v or v >= lim:
+    lim = int((settings or {}).get("conduct_min") or 90)       # v614: 90 (was 61) - well before the penalties
+    held = smart.conduct_field_held()                          # v614: 72 h after every deduction
+    if not held and (not v or v >= lim):
         return False
     if time.time() - CONDUCT_LOGGED[0] > 1800:
         CONDUCT_LOGGED[0] = time.time()
-        log(f"Conduct score {v} is below {lim}: marches / gathering / scouting wait, city tasks go on.")
+        why = f"a deduction - waiting until {smart.conduct_info().get('field_hold_until_utc')} UTC" if held else f"score {v} is below {lim}"
+        log(f"Conduct guard ({why}): marches / gathering / barbarians / forts / scouting wait, city tasks go on.")
     return True
 
 
