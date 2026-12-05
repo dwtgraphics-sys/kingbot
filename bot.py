@@ -2493,13 +2493,7 @@ def one_round(settings):
     tasks = queue_tasks(tasks)                               # v197: one Queue Overview task
     tasks = city.expand(tasks)                               # v616: City Tasks -> its own routines
     health_link.tick()                                       # v617: 24 h without a reading -> SAFE_MODE
-    try:                                                     # v625: the owner's daily field limit per character
-        _cw = next((x for x in tasks if x.get("routine") == "conduct_watch"), None) or {}
-        _rot = (settings.get("char_rotation") or {}).get("slots") or []
-        health_link.set_field_cap(_cw.get("field_runs_per_day", 0),
-                                  {x.get("name"): x.get("field_runs") for x in _rot if x.get("name") and x.get("field_runs") is not None})
-    except Exception as e:
-        log(f"  health: field limit not read ({e!r})")
+    health_link.set_task_caps(tasks)                         # v626: each task's daily limit per character
     health_link.publish()
     tasks = day_order(tasks, settings)                       # v331: each day of the week its own order
     tasks = march_priority(tasks, settings.get("march_control") or {})   # TASK-06

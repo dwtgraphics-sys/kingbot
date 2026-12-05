@@ -69,28 +69,30 @@ def _ensure(task):
     _SEEDED.add(task)
 
 
-FIELD_CAP = {"default": 0, "chars": {}}   # v625: field task runs per character per UTC day (0 = no limit)
+TASK_CAP = {}                         # v626 (owner): {routine: most runs per character per UTC day}; 0 = no limit
+DEFAULT_CAP = {"gather": 7}           # gathering: 7 a day per character unless the dashboard says otherwise
 
 
-def set_field_cap(default, per_char):
-    """bot.py, every round: the Conduct watch's field_runs_per_day and the rotation slots' field_runs."""
-    try:
-        FIELD_CAP["default"] = max(0, int(default or 0))
-    except Exception:
-        FIELD_CAP["default"] = 0
-    FIELD_CAP["chars"] = {}
-    for n, v in (per_char or {}).items():
+def set_task_caps(tasks):
+    """bot.py, every round: each task's max_per_day (the dashboard option), else DEFAULT_CAP."""
+    TASK_CAP.clear()
+    for t in tasks or []:
+        r = t.get("routine")
+        v = t.get("max_per_day", DEFAULT_CAP.get(r))
         try:
-            FIELD_CAP["chars"][n] = max(0, int(v))
+            v = int(v)
         except Exception:
-            pass
+            continue
+        if v > 0:
+            TASK_CAP[r] = v
 
 
-def field_runs_today(c):
-    """Field task runs this character started today (UTC), from the health database."""
+def runs_today(c, task):
+    """Runs of this task this character started today (UTC), from the health database."""
     day = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-    rows = hs().db._query("field runs", "SELECT task FROM task_run WHERE char=? AND substr(start_utc,1,10)=?", (c, day))
-    return sum(1 for r in rows if r["task"] in FIELD)
+    rows = hs().db._query("runs today", "SELECT COUNT(*) AS n FROM task_run WHERE char=? AND task=? AND substr(start_utc,1,10)=?",
+                          (c, task, day))
+    return int(rows[0]["n"]) if rows else 0
 
 
 def allowed(task):
@@ -101,12 +103,11 @@ def allowed(task):
         _ensure(task)
         c = char()
         s = hs()
-        if task in FIELD:                                    # v625: the owner's daily field limit
-            cap = FIELD_CAP["chars"].get(c, FIELD_CAP["default"])
-            if cap > 0:
-                n = field_runs_today(c)
-                if n >= cap:
-                    return False, f"daily field limit reached for {c} ({n}/{cap} today, UTC)"
+        cap = TASK_CAP.get(task, 0)                          # v626: the owner's per-task daily limit
+        if cap > 0:
+            n = runs_today(c, task)
+            if n >= cap:
+                return False, f"daily limit reached for {c} ({n}/{cap} today, UTC)"
         if s.allowed(c, task):
             return True, ""
         st = s.breaker.get_state(c).state
