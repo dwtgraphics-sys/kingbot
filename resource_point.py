@@ -218,12 +218,34 @@ def _top_xy(g, img):
     import smart
     H, W = img.shape[:2]
     crop = img[0:int(0.04 * H), int(0.12 * W):int(0.30 * W)]
-    for t in (" ".join(b[4] for b in smart._ocr_boxes(crop, "rp_topxy.png", 3.0)),
-              smart._ocr_words(crop, "rp_topxy2.png", light=True, thr=170) or ""):
-        m = re.search(r"x\W{0,2}(\d{1,4})\D{1,4}y\W{0,2}(\d{1,4})", t.lower().replace(" ", ""))
+    import cv2
+    gr = cv2.cvtColor(img[0:int(0.035 * H), int(0.14 * W):int(0.26 * W)], cv2.COLOR_BGR2GRAY)
+    _, bw = cv2.threshold(gr, 170, 255, cv2.THRESH_BINARY_INV)
+    bw = cv2.cvtColor(cv2.copyMakeBorder(bw, 16, 16, 16, 16, cv2.BORDER_CONSTANT, value=255), cv2.COLOR_GRAY2BGR)
+    for t in (lambda: " ".join(b[4] for b in smart._ocr_boxes(bw, "rp_topxy3.png", 3.0)),
+              lambda: " ".join(b[4] for b in smart._ocr_boxes(crop, "rp_topxy.png", 3.0)),
+              lambda: smart._ocr_words(crop, "rp_topxy2.png", light=True, thr=170) or ""):
+        t = t()
+        log(f"      top bar: '{t[:30]}'")
+        m = re.search(r"x\W{0,2}(\d{1,4})\D{0,4}y\W{0,2}(\d{1,4})", t.lower().replace(" ", ""))
         if m:
             return int(m.group(1)), int(m.group(2))
     return None
+
+
+def _dialog_y(img):
+    """Height of the coordinate bar that opens under the top bar: its blue magnifier square at x~0.632."""
+    import cv2
+    H, W = img.shape[:2]
+    x0, x1 = int(0.60 * W), int(0.665 * W)
+    hsv = cv2.cvtColor(img[int(0.06 * H):int(0.60 * H), x0:x1], cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (92, 120, 150), (110, 255, 255))
+    n, _, st, cen = cv2.connectedComponentsWithStats(m)
+    ok = [k for k in range(1, n) if st[k][4] >= 150 and 0.7 <= st[k][2] / max(1, st[k][3]) <= 1.4]
+    best = max(ok, key=lambda k: st[k][4], default=None)
+    if best is None:
+        return 0.341
+    return 0.06 + cen[best][1] / H
 
 
 def _goto(g, sleep, x, y):
@@ -237,21 +259,15 @@ def _goto(g, sleep, x, y):
         g.click_rel(0.19, 0.016); sleep(2)
         img = g.screenshot()
         _dbg("coords_dialog", img)
-        bx = _boxes(g, img)
-        lx = next((b for b in bx if b[3].strip() in ("x", "x:") and 0.2 < b[1] < 0.6), None)
-        ly = next((b for b in bx if b[3].strip() in ("y", "y:") and 0.2 < b[1] < 0.6), None)
-        fx = (lx[0] + 0.045, lx[1]) if lx else (0.497, 0.290)
-        fy = (ly[0] + 0.045, ly[1]) if ly else (0.580, 0.290)
+        dy = _dialog_y(img)
+        bx = []
+        fx, fy = (0.497, dy), (0.580, dy)                    # the fields of the '#: X: Y: [magnifier]' bar
         g.click_rel(*fx); sleep(0.8)
         baulur._type_digits(x, sleep)
         g.click_rel(*fy); sleep(0.8)
         baulur._type_digits(y, sleep)
         sleep(0.4)
-        go = next((b for b in bx if b[3].strip() in ("go", "search", "ok") and 0.2 < b[1] < 0.7), None)
-        if go:
-            g.click_rel(go[0], go[1])
-        else:
-            g.click_rel(fy[0] + 0.052, fy[1])                # the magnifier right of the Y field
+        g.click_rel(0.632, dy)                               # the blue magnifier right of the Y field
         sleep(3.5)
         img = g.screenshot()
         at = _top_xy(g, img)
