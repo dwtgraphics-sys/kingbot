@@ -113,17 +113,34 @@ def _count(img, cy):
 
 
 def _stands(bx):
-    """A card of the opened Resource Center shows 'X:.. Y:..' (and no BUILD) when a point already stands."""
-    return any(re.search(r"x\s*[:;.]\s*\d+.*y\s*[:;.]\s*\d+", b[3]) for b in bx if b[1] > 0.35)
+    """A card of the opened Resource Center shows 'X:.. Y:..' (and no BUILD) when a point already stands.
+    Only the cards BELOW the Resource Center row count (the Center Fortress card above also shows X/Y)."""
+    row = next((b for b in bx if "resource center" in b[3] or "resource centre" in b[3]), None)
+    top = row[1] if row else 0.35
+    return any(re.search(r"x\s*[:;.]\s*\d+.*y\s*[:;.]\s*\d+", b[3]) for b in bx if b[1] > top + 0.02)
 
 
-def _open_kinds(g, sleep, rx, ry):
-    """Tap the Resource Center row, then roll the list down so its cards show. -> screenshot."""
+def _open_kinds(g, sleep, rx, ry, kind):
+    """Tap the Resource Center row, then roll the list down until the chosen kind's card shows whole
+    (its BUILD button, its 'Unlocked when' text, or its X/Y). -> (screenshot, boxes)."""
     import pyautogui
-    g.click_rel(rx, ry); sleep(2.5)
-    pyautogui.moveTo(*g.to_screen(0.5, 0.62))
-    pyautogui.scroll(-5 * 120); sleep(2)
-    return g.screenshot()
+    img = g.screenshot()
+    bx = _boxes(g, img)
+    if not any("safe harbor" in b[3] or "granary" in b[3] or "wood lot" in b[3] for b in bx):
+        g.click_rel(rx, ry); sleep(2.5)                      # still closed (the game remembers an open row)
+        img = g.screenshot()
+        bx = _boxes(g, img)
+    for _ in range(5):
+        title = next((b for w in KINDS[kind] for b in bx if w in b[3]), None)
+        if title and any(abs(b[0] - title[0]) < 0.12 and b[1] > title[1] + 0.03 and
+                         (b[3].strip().startswith("build") or "unlocked" in b[3] or re.search(r"x\s*[:;.]\s*\d", b[3]))
+                         for b in bx):
+            break
+        pyautogui.moveTo(*g.to_screen(0.5, 0.62))
+        pyautogui.scroll(-15 * 120); sleep(2)
+        img = g.screenshot()
+        bx = _boxes(g, img)
+    return img, bx
 
 
 def _build_button(g, kind, img):
@@ -214,8 +231,8 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
         return "retry"
 
     # 2) the kinds: is BUILD shown under the chosen kind? (no BUILD at all = no Construction right)
-    img = _open_kinds(g, sleep, rx, ry)
-    if _stands(_boxes(g, img)):
+    img, bx = _open_kinds(g, sleep, rx, ry, kind)
+    if _stands(bx):
         log("  - resource_point: a resource point already stands (its X/Y show on the card) - nothing to place")
         _close(g, sleep)
         return True
@@ -241,7 +258,7 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
     if not row:
         _close(g, sleep)
         return "retry"
-    img = _open_kinds(g, sleep, row[0], row[1])
+    img, _bx = _open_kinds(g, sleep, row[0], row[1], kind)
     b = _build_button(g, kind, img)
     if not isinstance(b, tuple):
         _close(g, sleep)
