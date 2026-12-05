@@ -1772,6 +1772,15 @@ def start_panel():
 def current_settings():
     d, _ = ctl.poll()
     if d and os.path.exists(PANEL_PAUSE):                    # v406: paused with the button of the Kingbot panel
+        try:                                                 # v586 (owner pressed Start in the dashboard and the bot
+            import calendar                                  # stayed paused): a dashboard save with "running" that is
+            sent = calendar.timegm(time.strptime(str(d.get("sent_at"))[:19], "%Y-%m-%dT%H:%M:%S"))   # NEWER than
+            if d.get("running", True) and sent > os.path.getmtime(PANEL_PAUSE) + 5:                  # the pause wins
+                os.remove(PANEL_PAUSE)
+                log("Resumed from the dashboard (the pause of the Kingbot panel was older).")
+                return d, "dashboard"
+        except Exception:
+            pass
         d = dict(d, running=False)
     if d:
         return d, "dashboard"
