@@ -68,9 +68,16 @@ def _territory(g, sleep):
 
 
 def _center_row(g, sleep):
-    """The 'Alliance Resource Center' row -> (cx, cy, built, of) or None. Scrolls the list down up to 3 times."""
-    import pyautogui
-    for i in range(4):
+    """The 'Alliance Resource Center' row -> (cx, cy, (built, of) | None, img) or None.
+    The game keeps the list where it was left: look, then roll to the top, then down."""
+    import smart
+    moves = [None, "top", "top", "down", "down", "down"]
+    img = None
+    for mv in moves:
+        if mv == "top":
+            smart._drag(g, 0.68, 0.36, 0.68, 0.72); sleep(1.5)
+        elif mv == "down":
+            smart._drag(g, 0.68, 0.70, 0.68, 0.42); sleep(1.5)
         img = g.screenshot()
         bx = _boxes(g, img)
         row = next((b for b in bx if "resource center" in b[3] or "resource centre" in b[3]), None)
@@ -86,11 +93,7 @@ def _center_row(g, sleep):
             if cnt is None:
                 cnt = _count(img, row[1])
             return row[0], row[1], cnt, img
-        if i == 3:
-            _dbg("territory", img)
-            return None
-        pyautogui.moveTo(*g.to_screen(0.5, 0.62))           # over the list (moved, never clicked: a tap opens a row)
-        pyautogui.scroll(-5 * 120); sleep(2)
+    _dbg("territory", img)
     return None
 
 
@@ -209,7 +212,7 @@ def _green_check(img):
     return x0 + cen[best][0] / W, y0 + cen[best][1] / H
 
 
-def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", marker_text="", force=False, **_ignored):
+def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", marker_text="", force=False, only_char="", **_ignored):
     import smart
     import baulur
     kind = str(kind or "granary").lower()
@@ -223,6 +226,9 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
     except Exception:
         who = "default"
     me = st.get(who) or {}
+    if only_char and str(only_char).lower() not in str(who).lower():
+        log(f"  - resource_point: meant for {only_char}, the game is on {who} - nothing done")
+        return True
     if not force and time.time() - float(me.get("checked", 0)) < CHECK_EVERY:
         log(f"  - resource_point: checked {int((time.time() - me.get('checked', 0)) / 60)} min ago - next check later")
         return True
@@ -283,13 +289,19 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
     smart.recover_screen(g)
     if not _territory(g, sleep):
         return "retry"
-    row = _center_row(g, sleep)
-    if not row:
-        _close(g, sleep)
-        return "retry"
-    img, _bx = _open_kinds(g, sleep, row[0], row[1], kind)
-    b = _build_button(g, kind, img)
+    img = g.screenshot()
+    b = _build_button(g, kind, img)                          # the game kept the cards open where they were
     if not isinstance(b, tuple):
+        row = _center_row(g, sleep)
+        if not row:
+            log("  ! resource_point: the Resource Center was not found again after moving the camera")
+            _close(g, sleep)
+            return "retry"
+        img, _bx = _open_kinds(g, sleep, row[0], row[1], kind)
+        b = _build_button(g, kind, img)
+    if not isinstance(b, tuple):
+        _dbg("kinds2", img)
+        log(f"  ! resource_point: BUILD under {KIND_NAMES[kind]} not found again ({b}) (frame rp_kinds2)")
         _close(g, sleep)
         return "retry"
     g.click_rel(*b); sleep(4)
