@@ -178,6 +178,48 @@ def _day_shuffle(tasks, seed):
     return others[:at] + marches + others[at:]
 
 
+def ready_order(tasks):
+    """v624 (owner, 5 Dec): the round starts with what the game has READY for us - no randomness, the same input
+    always gives the same order, and the log says why.
+      1. tasks with a ready signal from the last Queue Overview (an idle training camp -> train, a free builder ->
+         city_upgrade, an idle Academy -> research), the most overdue first;
+      2. the other due tasks, in the dashboard's own order (day order, march priority, its list);
+      3. tasks that are not due yet (they are only passed over, so they go last and cost nothing).
+    Only the order changes: every task keeps all its own rules (due time, daily once, account health...)."""
+    try:
+        state = load_json(TASK_STATE_FILE, {}) or {}
+        qm = queue_manager.LAST.get("qm") or {}
+    except Exception:
+        return tasks
+    free = lambda rows: any((r or {}).get("state") in ("idle", "done", "ready") for r in (rows or []))
+    signal = {}
+    if free(qm.get("train")):
+        signal["train"] = "a training camp is idle"
+    if free(qm.get("build")):
+        signal["city_upgrade"] = signal["upgrade_city_hall"] = signal["build_upgrade"] = "a builder is free"
+    if free(qm.get("research")):
+        signal["city_research"] = signal["research"] = "the Academy is idle"
+    now = time.time()
+    first, due, later, why = [], [], [], []
+    for i, t in enumerate(tasks):
+        name = t.get("routine")
+        nxt = float(state.get(name, 0) or 0)
+        if not t.get("enabled", True):
+            later.append((i, t))
+        elif nxt > now and task_every(t):
+            later.append((i, t))
+        elif name in signal:
+            first.append((now - nxt, i, t))
+            why.append(f"{name} ({signal[name]})")
+        else:
+            due.append((i, t))
+    if not first:
+        return tasks
+    first.sort(key=lambda x: (-x[0], x[1]))
+    log("  order: ready first - " + ", ".join(why))
+    return [t for _, _, t in first] + [t for _, t in due] + [t for _, t in later]
+
+
 def day_order(tasks, settings):
     """v331 (owner): the activities do not start in the same order every day. A weekly plan - each day of the
     week has its own order, a new plan every week and per character - is written to the dashboard."""
@@ -2454,6 +2496,7 @@ def one_round(settings):
     health_link.publish()
     tasks = day_order(tasks, settings)                       # v331: each day of the week its own order
     tasks = march_priority(tasks, settings.get("march_control") or {})   # TASK-06
+    tasks = ready_order(tasks)                               # v624: what the game has ready goes first
     smart.MARCH_CONTROL.clear(); smart.MARCH_CONTROL.update(settings.get("march_control") or {})
     smart.COMMANDER_PRESETS.clear(); smart.COMMANDER_PRESETS.update(settings.get("commander_presets") or {})   # TASK-07
     qm_on = any(t.get("routine") == "queue_manager" and t.get("enabled", True) for t in tasks)
