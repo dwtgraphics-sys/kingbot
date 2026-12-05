@@ -10187,7 +10187,7 @@ SMART["march_probe"] = march_probe
 
 
 def attack_baulur(g, sleep, explore=False, steps=4, survey=False, kingdom=None, queues=None, round_wait_min=10,
-                  chain_next=True, wait_on=False, wait_min=5, dry_run=False, visit=None):
+                  chain_next=True, wait_on=False, wait_min=5, dry_run=False, visit=None, attack_at=None):
     """v596: Attack Baulur (baulur.py) - survey of the kingdom's camps, then one army per queue."""
     import baulur
     if explore == "unzoom":                                  # v597: undo the city zoom of the v596 test
@@ -10201,6 +10201,11 @@ def attack_baulur(g, sleep, explore=False, steps=4, survey=False, kingdom=None, 
         return True
     if survey:
         return baulur.survey(g, sleep, kingdom)
+    if attack_at:                                            # v608: one real attack (test)
+        q = next((x for x in (queues or []) if isinstance(x, dict) and x.get("on")), None) or {"on": True}
+        r = baulur.visit(g, sleep, int(attack_at[0]), int(attack_at[1]), q, dry=False)
+        log(f"  attack_baulur: test attack {attack_at}: {r}")
+        return True
     if visit:
         r = baulur.visit(g, sleep, int(visit[0]), int(visit[1]), None, dry=True)
         log(f"  attack_baulur: test visit {visit}: {r}")
