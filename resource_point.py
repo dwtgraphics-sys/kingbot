@@ -1,0 +1,240 @@
+"""v627 (owner, 5 Dec): Leader plan - Resource Point (alliance resource building).
+
+The bot works only through the game's screens (it never reads the game's memory):
+  Alliance (O) -> Territory -> the 'Alliance Resource Center' row (N/4)
+  -> when it reads 0/4 (the alliance has no resource point) and this account sees a BUILD button
+     (the leader, or a title with the Construction right): camera to X/Y, BUILD on the chosen kind,
+     then the green check of the placement.
+X/Y empty (0) = where the last point placed by this bot stood; never seen -> nothing placed, said once in the log.
+Never gems, never ESC: windows are closed with their X.
+Every page it could not read goes to this server's outbox as rp_<step>.jpg.
+"""
+import os
+import re
+import time
+
+from common import log, BASE, load_json, save_json
+
+KINDS = {"granary": ("granary",), "wood": ("wood lot", "wood"), "stone": ("stone pit", "stone"),
+         "gold": ("mother lode", "lode")}
+KIND_NAMES = {"granary": "Alliance Granary (food)", "wood": "Alliance Wood Lot (wood)",
+              "stone": "Alliance Stone Pit (stone)", "gold": "Alliance Mother Lode (gold)"}
+STATE = os.path.join(BASE, "state", "resource_point.json")
+CHECK_EVERY = 30 * 60                       # the Territory page is read at most every 30 minutes in a round
+
+
+def _st():
+    return load_json(STATE, {}) or {}
+
+
+def _dbg(name, img):
+    try:
+        import smart
+        smart.send_debug_frame("rp_" + name, img, gap=0)
+    except Exception:
+        pass
+
+
+def _close(g, sleep):
+    import smart
+    for _ in range(3):
+        x = g.find_image("btn_x", 0.8) or g.find_image("btn_x2", 0.8)
+        if not x:
+            break
+        g.click_rel(*x[0][:2]); sleep(1.5)
+    smart.recover_screen(g)
+
+
+def _boxes(g, img):
+    """OCR of the window -> [(cx, cy, w, text_lower)] in screen fractions."""
+    import smart
+    H, W = img.shape[:2]
+    x0, y0 = int(0.05 * W), int(0.05 * H)
+    out = []
+    for b in smart._ocr_boxes(img[y0:int(0.97 * H), x0:int(0.95 * W)], "rp_page.png", 2.0):
+        cx = (x0 + (b[0] + b[2]) / 2.0) / W
+        cy = (y0 + (b[1] + b[3]) / 2.0) / H
+        out.append((cx, cy, (b[2] - b[0]) / W, str(b[4]).lower()))
+    return out
+
+
+def _territory(g, sleep):
+    import smart
+    if not smart._ally_open(g, sleep):
+        return False
+    p = smart._ally_btn(g, "ally_btn_territory", (0.596, 0.530))
+    g.click_rel(*p); sleep(3)
+    return True
+
+
+def _center_row(g, sleep):
+    """The 'Alliance Resource Center' row -> (cx, cy, built, of) or None. Scrolls the list down up to 3 times."""
+    import pyautogui
+    for i in range(4):
+        img = g.screenshot()
+        bx = _boxes(g, img)
+        row = next((b for b in bx if "resource center" in b[3] or "resource centre" in b[3]), None)
+        if row:
+            cnt = None
+            for b in bx:
+                m = re.search(r"(\d)\s*[/l|]\s*(\d)", b[3])
+                if m and abs(b[1] - row[1]) < 0.035 and b[0] > row[0]:
+                    cnt = (int(m.group(1)), int(m.group(2)))
+            if cnt is None:
+                m = re.search(r"(\d)\s*/\s*(\d)", row[3])
+                cnt = (int(m.group(1)), int(m.group(2))) if m else None
+            return row[0], row[1], cnt, img
+        if i == 3:
+            _dbg("territory", img)
+            return None
+        pyautogui.moveTo(*g.to_screen(0.5, 0.62))           # over the list (moved, never clicked: a tap opens a row)
+        pyautogui.scroll(-5 * 120); sleep(2)
+    return None
+
+
+def _build_button(g, kind, img):
+    """The BUILD button under the chosen kind's card -> (x, y) | 'locked' | 'no_right'."""
+    bx = _boxes(g, img)
+    builds = [b for b in bx if b[3].strip().startswith("build") or b[3].strip() == "build"]
+    title = None
+    for w in KINDS[kind]:
+        title = next((b for b in bx if w in b[3]), None)
+        if title:
+            break
+    if not title:
+        return "no_card"
+    under = [b for b in builds if abs(b[0] - title[0]) < 0.09 and b[1] > title[1]]
+    if under:
+        b = min(under, key=lambda b: b[1])
+        return b[0], b[1]
+    if any("unlocked when" in b[3] and abs(b[0] - title[0]) < 0.12 for b in bx):
+        return "locked"
+    return "no_right" if not builds else "locked"
+
+
+def _green_check(img):
+    """The green ✓ of the placement (a solid green round button) near the middle -> (x, y) or None."""
+    import cv2
+    H, W = img.shape[:2]
+    x0, x1, y0, y1 = 0.25, 0.75, 0.25, 0.85
+    hsv = cv2.cvtColor(img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)], cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (40, 120, 120), (80, 255, 255))
+    n, _, st, cen = cv2.connectedComponentsWithStats(m)
+    ok = [k for k in range(1, n) if 250 <= st[k][4] <= 9000 and 0.6 <= st[k][2] / max(1, st[k][3]) <= 1.6
+          and st[k][4] >= 0.55 * st[k][2] * st[k][3]]
+    best = max(ok, key=lambda k: st[k][4], default=None)
+    if best is None:
+        return None
+    return x0 + cen[best][0] / W, y0 + cen[best][1] / H
+
+
+def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", marker_text="", force=False, **_ignored):
+    import smart
+    import baulur
+    kind = str(kind or "granary").lower()
+    kind = {"food": "granary", "stone_pit": "stone", "mother_lode": "gold", "lode": "gold", "wood_lot": "wood"}.get(kind, kind)
+    if kind not in KINDS:
+        kind = "granary"
+    st = _st()
+    try:
+        import health_link
+        who = health_link.char() or "default"
+    except Exception:
+        who = "default"
+    me = st.get(who) or {}
+    if not force and time.time() - float(me.get("checked", 0)) < CHECK_EVERY:
+        log(f"  - resource_point: checked {int((time.time() - me.get('checked', 0)) / 60)} min ago - next check later")
+        return True
+    try:
+        x, y = int(x or 0), int(y or 0)
+    except Exception:
+        x, y = 0, 0
+    if not (x > 0 and y > 0):
+        x, y = (me.get("last") or [0, 0])[:2]
+        if not (x > 0 and y > 0):
+            if not me.get("said_no_xy"):
+                log("  - resource_point: X/Y are empty and the bot never saw the old point - nothing placed")
+                me["said_no_xy"] = True
+                st[who] = me; save_json(STATE, st)
+            return True
+    me["checked"] = time.time(); st[who] = me; save_json(STATE, st)
+
+    # 1) Territory -> Alliance Resource Center N/4
+    if not _territory(g, sleep):
+        return "retry"
+    row = _center_row(g, sleep)
+    if not row:
+        log("  ! resource_point: 'Alliance Resource Center' not found on the Territory page (frame rp_territory)")
+        _close(g, sleep)
+        return "retry"
+    rx, ry, cnt, img = row
+    log(f"  resource_point: Alliance Resource Center reads {cnt[0] if cnt else '?'}/{cnt[1] if cnt else '?'}")
+    if cnt and cnt[0] > 0:
+        log("  - resource_point: the alliance already has a resource point - nothing to place")
+        _close(g, sleep)
+        return True
+    if not cnt:
+        _dbg("center_count", img)
+        log("  ! resource_point: the N/4 count was not read - not placing (frame rp_center_count)")
+        _close(g, sleep)
+        return "retry"
+
+    # 2) the kinds: is BUILD shown under the chosen kind? (no BUILD at all = no Construction right)
+    g.click_rel(rx, ry); sleep(2.5)
+    img = g.screenshot()
+    b = _build_button(g, kind, img)
+    if not isinstance(b, tuple):
+        _dbg("kinds", img)
+        why = {"locked": f"{KIND_NAMES[kind]} is still locked for this alliance (members / flags)",
+               "no_right": "this account may not build for the alliance (leader or the Construction right needed)",
+               "no_card": f"the {KIND_NAMES[kind]} card was not read"}[b]
+        log(f"  - resource_point: {why} - nothing placed (frame rp_kinds)")
+        _close(g, sleep)
+        return True
+    _close(g, sleep)
+
+    # 3) camera to X/Y, then BUILD -> the building is placed where the camera looks
+    if not baulur.goto_xy(g, sleep, x, y):
+        log(f"  ! resource_point: the camera did not go to {x},{y}")
+        return "retry"
+    smart.recover_screen(g)
+    if not _territory(g, sleep):
+        return "retry"
+    row = _center_row(g, sleep)
+    if not row:
+        _close(g, sleep)
+        return "retry"
+    g.click_rel(row[0], row[1]); sleep(2.5)
+    b = _build_button(g, kind, g.screenshot())
+    if not isinstance(b, tuple):
+        _close(g, sleep)
+        return "retry"
+    g.click_rel(*b); sleep(4)
+    img = g.screenshot()
+    _dbg("placing", img)
+    ok = _green_check(img)
+    if not ok:
+        log("  ! resource_point: the placement's green check was not seen (frame rp_placing)")
+        smart.recover_screen(g)
+        return "retry"
+    g.click_rel(*ok); sleep(3)
+    img = g.screenshot()
+    from common import close_gem_dialogs
+    close_gem_dialogs(g)                                     # gem windows -> NO, always
+    _dbg("placed", img)
+    try:
+        import cv2
+        cv2.imwrite(os.path.join(BASE, "claude_out", "rp_placed.png"), img)
+    except Exception:
+        pass
+    me.update({"last": [x, y], "placed": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": kind})
+    st[who] = me; save_json(STATE, st)
+    log(f"  resource_point: {KIND_NAMES[kind]} placed at X:{x} Y:{y}")
+
+    # 4) the alliance marker (only a chosen type; 'the one on the old point' needs the old point's marker)
+    if marker and marker_type and marker_type != "old":
+        log(f"  - resource_point: marker '{marker_type}' - placing markers is not built yet")
+    elif marker:
+        log("  - resource_point: no marker stood on an old point the bot saw - no marker placed")
+    smart.recover_screen(g)
+    return True

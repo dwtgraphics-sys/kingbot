@@ -10385,3 +10385,13 @@ def fill_pass(g, sleep, queues=None, **kw):
 
 
 SMART["fill_pass"] = fill_pass
+
+
+def leader_resource_point(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", marker_text="", force=False, **kw):
+    """v627 (owner): Leader - Resource Point (resource_point.py): place the alliance resource building when none stands."""
+    import resource_point
+    return resource_point.run(g, sleep, kind=kind, x=x, y=y, marker=marker, marker_type=marker_type,
+                              marker_text=marker_text, force=force)
+
+
+SMART["leader_resource_point"] = leader_resource_point
