@@ -2209,6 +2209,9 @@ def rotation_settings(settings):
     if os.path.isfile(_off):
         _o = load_json(_off, {})
         _names = sorted(str(x.get("name")) for x in slots)
+        _seen = {str(c.get("name")) for c in (_pc.CITY.get("characters") or []) if isinstance(c, dict)}
+        if _seen and all(n in _seen for n in _names):          # v622: every slot is a character read on THIS account
+            _o["names"] = ["(this account)"]                    # -> the old account's guard does not apply
         if not _o.get("names"):
             _o["names"] = _names
             save_json(_off, _o)
