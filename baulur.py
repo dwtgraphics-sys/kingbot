@@ -48,7 +48,7 @@ def camp_icons(img):
         x, y, w, h, a = st[i]
         if 8 * k <= w <= 40 * k and 4 * k <= h <= 22 * k and w >= h and a >= 18 * k * k:
             cx, cy = ce[i][0] / W, ce[i][1] / H
-            if (0.045 < cx < 0.185 and 0.08 < cy < 0.70) or cy < 0.07 or cx > 0.875 or cy > 0.86:
+            if (cx < 0.185 and 0.05 < cy < 0.70) or cy < 0.07 or cx > 0.875 or cy > 0.86:
                 continue                                     # Filter panel legend, top bar, army list, bottom buttons
             out.append((round(float(cx), 4), round(float(cy), 4)))
     return out
@@ -566,8 +566,31 @@ def _send(g, sleep, q):
     return True
 
 
+def _zoom_steps(g, sleep, n, at=(0.5, 0.5)):
+    """n > 0: scroll out n steps, n < 0: scroll in, with the mouse at `at` (the zoom keeps that point in place)."""
+    import pyautogui
+    sx, sy = g.to_screen(*at)
+    pyautogui.moveTo(sx - 15, sy); sleep(0.2); pyautogui.moveTo(sx, sy); sleep(0.3)
+    for _ in range(abs(int(n))):
+        pyautogui.scroll((-5 if n > 0 else 5) * 120); sleep(1.2)
+    sleep(1.0)
+
+
+def _read_popup(g, sleep, x, y, tag):
+    img = g.screenshot()
+    t = _popup_text(g, img)
+    if "baulur" not in t.lower():
+        return None
+    _shot(g, f"baulur_popup_{x}_{y}{tag}.png", img)
+    a = g.find_image("btn_attack_red", 0.75, img=img)
+    xy = (_popup_xy_digits(img, a[0]) if a else None) or _popup_xy(t)
+    return {"alive": bool(a), "a": a[0] if a else None, "xy": xy, "text": t}
+
+
 def visit(g, sleep, x, y, q=None, dry=False):
-    """Goes to a camp. Returns {'state': 'sent'|'standing'|'gone'|'refused'|'fail', 'xy': (x, y), 'text': ...}."""
+    """Goes to a camp. Returns {'state': 'sent'|'standing'|'gone'|'nocamp'|'refused'|'fail', 'xy': (x, y)}.
+    The survey's coordinates can be some 30 off: the map is zoomed out three steps, where the camp's yellow icon
+    shows, and the icon nearest the middle is tapped (it opens the Baulur's popup)."""
     import smart
     if not smart.goto_map(g, sleep, "attack_baulur"):
         return {"state": "fail"}
@@ -575,41 +598,53 @@ def visit(g, sleep, x, y, q=None, dry=False):
     if not goto_xy(g, sleep, x, y):
         return {"state": "fail"}
     smart.recover_screen(g)
-    sleep(1.0)
+    p = None
+    # 1. a standing Baulur next to the target is tapped directly (its skull marker)
     img = g.screenshot()
-    sk = [p for p in skulls(img) if abs(p[0] - 0.5) < 0.30 and abs(p[1] - 0.5) < 0.38]
-    if not sk:
-        _shot(g, f"baulur_gone_{x}_{y}.png", img)
-        return {"state": "gone"}
-    sx, sy = sk[0]
-    g.click_rel(sx, sy - 0.045); sleep(2.5)
-    img = g.screenshot()
-    t = _popup_text(g, img)
-    if "baulur" not in t.lower():
-        g.click_rel(sx, sy); sleep(2.5)                       # the marker itself
+    sk = [s_ for s_ in skulls(img) if abs(s_[0] - 0.5) < 0.30 and abs(s_[1] - 0.5) < 0.38]
+    if sk:
+        g.click_rel(sk[0][0], sk[0][1] - 0.045); sleep(2.5)
+        p = _read_popup(g, sleep, x, y, "") or (g.click_rel(*sk[0]), sleep(2.5), _read_popup(g, sleep, x, y, "b"))[2]
+    if p is None:
+        smart.recover_screen(g)
+        _zoom_steps(g, sleep, 3)
         img = g.screenshot()
-        t = _popup_text(g, img)
-    _shot(g, f"baulur_popup_{x}_{y}.png", img)
-    xy = _popup_xy(t)
-    if "baulur" not in t.lower():
+        icons = camp_icons(img)
+        if not icons:
+            _shot(g, f"baulur_nocamp_{x}_{y}.png", img)
+            _zoom_steps(g, sleep, -3)
+            return {"state": "nocamp"}
+        c = min(icons, key=lambda q_: abs(q_[0] - 0.5) + abs(q_[1] - 0.42))
+        g.click_rel(*c); sleep(2.5)
+        p = _read_popup(g, sleep, x, y, "c")
+        if p is None:
+            _shot(g, f"baulur_icontap_{x}_{y}.png")
+            smart.recover_screen(g)
+            _zoom_steps(g, sleep, -3, c)                     # in on the camp itself, then its skull
+            img = g.screenshot()
+            sk = sorted(skulls(img), key=lambda s_: abs(s_[0] - c[0]) + abs(s_[1] - c[1]))
+            if not sk:
+                _shot(g, f"baulur_gone_{x}_{y}.png", img)
+                return {"state": "gone"}
+            g.click_rel(sk[0][0], sk[0][1] - 0.045); sleep(2.5)
+            p = _read_popup(g, sleep, x, y, "d")
+            if p is None:
+                smart.recover_screen(g)
+                return {"state": "fail"}
+    if not p["alive"]:
         smart.recover_screen(g)
-        return {"state": "fail", "text": t[:80]}
-    a = g.find_image("btn_attack_red", 0.75, img=img)
-    if not a:
-        smart.recover_screen(g)
-        return {"state": "gone", "xy": xy, "text": t[:80]}
-    xy = _popup_xy_digits(img, a[0]) or xy
+        return {"state": "gone", "xy": p["xy"], "text": p["text"][:80]}
     if dry or q is None:
         smart.recover_screen(g)
-        return {"state": "standing", "xy": xy}
-    g.click_rel(*a[0][:2]); sleep(3)
+        return {"state": "standing", "xy": p["xy"]}
+    g.click_rel(*p["a"][:2]); sleep(3)
     t2 = _popup_text(g).lower()
     if "pass" in t2 or "cannot" in t2 or "territor" in t2:
         _shot(g, f"baulur_refused_{x}_{y}.png")
         smart.recover_screen(g)
-        return {"state": "refused", "xy": xy, "text": t2[:80]}
+        return {"state": "refused", "xy": p["xy"], "text": t2[:80]}
     ok = _send(g, sleep, q)
-    return {"state": "sent" if ok else "fail", "xy": xy}
+    return {"state": "sent" if ok else "fail", "xy": p["xy"]}
 
 
 def _state():
@@ -678,6 +713,8 @@ def run(g, sleep, queues=None, round_wait_min=10, chain_next=True, kingdom=None,
             qi += 1
         elif r["state"] == "gone":
             skip[key] = now + 45 * 60
+        elif r["state"] == "nocamp":
+            skip[key] = now + 6 * 3600                       # no camp seen there - looked at again later
         elif r["state"] == "refused":
             skip[key] = now + 24 * 3600                      # outside the alliance's open passes
         if r["state"] == "fail" and looked >= 3 and not sent:
