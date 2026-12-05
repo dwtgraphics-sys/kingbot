@@ -47,8 +47,8 @@ def camp_icons(img):
         x, y, w, h, a = st[i]
         if 8 * k <= w <= 40 * k and 4 * k <= h <= 22 * k and w >= h and a >= 18 * k * k:
             cx, cy = ce[i][0] / W, ce[i][1] / H
-            if cx < 0.19 and cy < 0.70:                      # the Filter panel's own legend icon
-                continue
+            if (0.045 < cx < 0.185 and 0.08 < cy < 0.70) or cy < 0.07 or cx > 0.875 or cy > 0.86:
+                continue                                     # Filter panel legend, top bar, army list, bottom buttons
             out.append((round(float(cx), 4), round(float(cy), 4)))
     return out
 
