@@ -62,16 +62,16 @@ def far_camps(img):
     import numpy as np
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     hh, ss, vv = [hsv[..., i].astype(np.int16) for i in range(3)]
-    bgh = cv2.medianBlur(hsv[..., 0], 15).astype(np.int16)            # day: green map, night: dark teal map
-    bgs = cv2.medianBlur(hsv[..., 1], 15).astype(np.int16)
-    dh = np.abs(hh - bgh)
-    m = ((hh >= 27) & (hh <= 34) & (ss > 115) & (vv > 135) &
-         (((dh >= 4) & (ss - bgs >= 30)) | (dh >= 15))).astype(np.uint8)
+    bgs = cv2.medianBlur(hsv[..., 1], 15).astype(np.int16)            # day: green map, night: dark teal map,
+    bgv = cv2.medianBlur(hsv[..., 2], 15).astype(np.int16)            # dawn: golden map
+    # the mark is BRIGHTER and more saturated than the ground around it; the olive alliance-territory squares are
+    # darker than the ground and are left out
+    m = ((hh >= 25) & (hh <= 35) & (ss > 115) & (vv > 135) & (((ss - bgs >= 25) & (vv - bgv >= 12)) | ((ss - bgs >= 8) & (vv - bgv >= 40)))).astype(np.uint8)
     n, _l, st, ce = cv2.connectedComponentsWithStats(m)
     out = []
     for i in range(1, n):
         x, y, w, h, a = st[i]
-        if 3 * k <= w <= 9 * k and 2 <= h <= 6 * k and a >= 4:
+        if 3 * k <= w <= 9 * k and 2 <= h <= 6 * k and a >= 5 and a >= 0.40 * w * h and w >= h:
             cx, cy = ce[i]
             fx, fy = cx / W, cy / H
             if (fx < 0.115 and 0.05 < fy < 0.47) or fy < 0.04 or (fy > 0.86 and (fx < 0.08 or fx > 0.70)):
@@ -411,9 +411,19 @@ def survey(g, sleep, kingdom=None):
     if len(rows_x) < 8:
         log(f"  ! baulur survey: the scale could not be measured ({len(p0)} marks, {len(rows_x)} matches)")
         return False
-    cX = np.linalg.lstsq(np.array(rows_x), np.array(bx, float), rcond=None)[0]
-    cY = np.linalg.lstsq(np.array(rows_y), np.array(by, float), rcond=None)[0]
-    err = float(np.abs(np.array(rows_x) @ cX - np.array(bx)).mean() + np.abs(np.array(rows_y) @ cY - np.array(by)).mean())
+    A = np.array(rows_x); BX = np.array(bx, float); BY = np.array(by, float)
+    keep = np.ones(len(A), bool)
+    for _it in range(3):                                     # wrongly matched marks are dropped, then fitted again
+        cX = np.linalg.lstsq(A[keep], BX[keep], rcond=None)[0]
+        cY = np.linalg.lstsq(A[keep], BY[keep], rcond=None)[0]
+        r = np.abs(A @ cX - BX) + np.abs(A @ cY - BY)
+        lim = max(4.0, 2.5 * float(np.median(r[keep])))
+        nk = r <= lim
+        if nk.sum() < 8 or (nk == keep).all():
+            break
+        keep = nk
+    err = float(r[keep].mean())
+    rows_x = [rw for rw, k_ in zip(rows_x, keep) if k_]
     def to_xy(cx, cy, p):
         f = _phi(p, W, H)
         return cx + float(np.dot(f, cX)), cy + float(np.dot(f, cY))
@@ -421,7 +431,7 @@ def survey(g, sleep, kingdom=None):
     spy = abs(to_xy(0, 0, (W / 2, H * 0.9))[1] - to_xy(0, 0, (W / 2, H * 0.1))[1])
     log(f"  baulur survey: scale measured from {len(rows_x)} matches (mean error {err:.1f}); a view covers "
         f"about {spx:.0f} x {spy:.0f}")
-    if spx < 100 or spy < 60 or err > 6:
+    if spx < 100 or spy < 60 or err > 15:
         log("  ! baulur survey: the scale looks wrong - stopped")
         return False
     span_x, span_y = spx * 0.85, spy * 0.85
@@ -442,7 +452,7 @@ def survey(g, sleep, kingdom=None):
                 continue
             n0 = len(found)
             for p in v[0]:
-                if not (0.08 * W < p[0] < 0.92 * W and 0.08 * H < p[1] < 0.92 * H):
+                if not (0.12 * W < p[0] < 0.88 * W and 0.10 * H < p[1] < 0.90 * H):
                     continue
                 X, Y = to_xy(cx, cy, p)
                 if 0 <= X <= 1199 and 0 <= Y <= 1199 and not any(abs(X - a) < 8 and abs(Y - b) < 8 for a, b in found):
