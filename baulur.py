@@ -34,16 +34,21 @@ def explore(g, sleep, steps=4):
 
 
 def camp_icons(img):
-    """Yellow camp triangles on a zoomed-out map (Filter: Barbarian Stronghold) -> [(x, y)] relative."""
+    """Yellow camp icons on a map zoomed out a few steps (Filter: Barbarian Stronghold) -> [(x, y)] relative.
+    Brighter and more saturated than the ground around them, so day, dawn and night maps all work."""
     import cv2
     import numpy as np
     H, W = img.shape[:2]
+    k = W / 946.0
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    m = cv2.inRange(hsv, (22, 150, 200), (34, 255, 255))
+    hh, ss, vv = [hsv[..., i].astype(np.int16) for i in range(3)]
+    bgs = cv2.medianBlur(hsv[..., 1], 31).astype(np.int16)
+    bgv = cv2.medianBlur(hsv[..., 2], 31).astype(np.int16)
+    m = ((hh >= 22) & (hh <= 35) & (ss > 115) & (vv > 135) &
+         (((ss - bgs >= 25) & (vv - bgv >= 12)) | ((ss - bgs >= 8) & (vv - bgv >= 40)))).astype(np.uint8)
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     n, _l, st, ce = cv2.connectedComponentsWithStats(m)
     out = []
-    k = W / 946.0
     for i in range(1, n):
         x, y, w, h, a = st[i]
         if 8 * k <= w <= 40 * k and 4 * k <= h <= 22 * k and w >= h and a >= 18 * k * k:
@@ -728,8 +733,19 @@ def run(g, sleep, queues=None, round_wait_min=10, chain_next=True, kingdom=None,
             qi += 1
         elif r["state"] == "gone":
             skip[key] = now + (min(10 * 3600, r["back"]) if r.get("back") else 45 * 60)
-        elif r["state"] == "nocamp":
-            skip[key] = now + 6 * 3600                       # no camp seen there - looked at again later
+        elif r["state"] == "nocamp":                         # no camp there: looked at again later, and after
+            miss = st.setdefault("nocamp", {})               # three misses the survey's mark is dropped
+            miss[key] = int(miss.get(key, 0)) + 1
+            skip[key] = now + 6 * 3600
+            if miss[key] >= 3:
+                try:
+                    dd = _load_camps()
+                    if [c[0], c[1]] in dd[kd]["camps"]:
+                        dd[kd]["camps"].remove([c[0], c[1]])
+                        _save_camps(dd)
+                        log(f"    attack_baulur: no camp at {key} three times - removed from the list")
+                except Exception:
+                    pass
         elif r["state"] == "refused":
             skip[key] = now + 24 * 3600                      # outside the alliance's open passes
         if r["state"] == "fail" and looked >= 3 and not sent:
