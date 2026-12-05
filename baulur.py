@@ -59,13 +59,19 @@ def far_camps(img):
     import cv2
     H, W = img.shape[:2]
     k = W / 946.0
+    import numpy as np
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    m = cv2.inRange(hsv, (24, 170, 180), (33, 255, 255))
+    hh, ss, vv = [hsv[..., i].astype(np.int16) for i in range(3)]
+    bgh = cv2.medianBlur(hsv[..., 0], 15).astype(np.int16)            # day: green map, night: dark teal map
+    bgs = cv2.medianBlur(hsv[..., 1], 15).astype(np.int16)
+    dh = np.abs(hh - bgh)
+    m = ((hh >= 27) & (hh <= 34) & (ss > 115) & (vv > 135) &
+         (((dh >= 4) & (ss - bgs >= 30)) | (dh >= 15))).astype(np.uint8)
     n, _l, st, ce = cv2.connectedComponentsWithStats(m)
     out = []
     for i in range(1, n):
         x, y, w, h, a = st[i]
-        if 3 * k <= w <= 9 * k and 1 <= h <= 6 * k and a >= 4:
+        if 3 * k <= w <= 9 * k and 2 <= h <= 6 * k and a >= 4:
             cx, cy = ce[i]
             fx, fy = cx / W, cy / H
             if (fx < 0.115 and 0.05 < fy < 0.47) or fy < 0.04 or (fy > 0.86 and (fx < 0.08 or fx > 0.70)):
@@ -346,16 +352,25 @@ def _view(g, sleep, x, y, name=None):
     return far_camps(img), img.shape[1], img.shape[0]
 
 
-def _shift(a, b, tol=3.0):
-    """The pixel shift d (dx, dy) that maps most points of a onto points of b (b ~ a + d)."""
-    best, score = None, 0
+def _pairs(a, b, tol=18):
+    """Marks of view a matched with marks of view b (the camera moved, so all marks moved by about the same)."""
+    best = []
     for (ax, ay) in a:
         for (bx, by) in b:
             dx, dy = bx - ax, by - ay
-            n = sum(1 for (px, py) in a if any(abs(px + dx - qx) <= tol and abs(py + dy - qy) <= tol for (qx, qy) in b))
-            if n > score:
-                best, score = (dx, dy), n
-    return best, score
+            pr = []
+            for (px, py) in a:
+                q = min(b, key=lambda q: abs(px + dx - q[0]) + abs(py + dy - q[1]))
+                if abs(px + dx - q[0]) <= tol and abs(py + dy - q[1]) <= tol:
+                    pr.append(((px, py), q))
+            if len(pr) > len(best):
+                best = pr
+    return best
+
+
+def _phi(p, W, H):
+    u, v = (p[0] - W / 2.0) / W, (p[1] - H / 2.0) / H
+    return [u, v, u * v, v * v, u * u]
 
 
 def survey(g, sleep, kingdom=None):
@@ -369,42 +384,48 @@ def survey(g, sleep, kingdom=None):
         except Exception:
             kd = ""
     kd = kd or "3796"
-    c0 = (600, 600)
+    import numpy as np
+    c0, D = (600, 600), 150
     v0 = _view(g, sleep, *c0, name="baulur_sv_0.png")
-    vx = _view(g, sleep, c0[0] + 150, c0[1], name="baulur_sv_x.png")
-    vy = _view(g, sleep, c0[0], c0[1] + 150, name="baulur_sv_y.png")
-    if not (v0 and vx and vy):
-        log("  ! baulur survey: the scale views failed")
+    if not v0:
+        log("  ! baulur survey: the first view failed")
         return False
-    (p0, W, H), (px, _w, _h), (py, _w2, _h2) = v0, vx, vy
-    dX, nX = _shift(p0, px)
-    dY, nY = _shift(p0, py)
-    if not dX or not dY or nX < 3 or nY < 3:
-        log(f"  ! baulur survey: the scale could not be measured ({len(p0)}/{len(px)}/{len(py)} marks, matches {nX}/{nY})")
+    p0, W, H = v0
+    rows_x, rows_y, bx, by = [], [], [], []
+    for (ox, oy) in ((D, 0), (-D, 0), (0, D), (0, -D)):
+        v = _view(g, sleep, c0[0] + ox, c0[1] + oy, name=f"baulur_sv_{ox}_{oy}.png")
+        if not v:
+            continue
+        for p, q in _pairs(p0, v[0]):
+            d = [b_ - a_ for a_, b_ in zip(_phi(p, W, H), _phi(q, W, H))]
+            rows_x.append(d); bx.append(-ox)
+            rows_y.append(d); by.append(-oy)
+    if len(rows_x) < 8:
+        log(f"  ! baulur survey: the scale could not be measured ({len(p0)} marks, {len(rows_x)} matches)")
         return False
-    # moving the camera +150 in X moves every mark by dX on screen (marks move the other way)
-    ax = (-dX[0] / 150.0, -dX[1] / 150.0)                   # pixels per +1 X
-    ay = (-dY[0] / 150.0, -dY[1] / 150.0)                   # pixels per +1 Y
-    det = ax[0] * ay[1] - ax[1] * ay[0]
-    if abs(det) < 1e-4:
-        log(f"  ! baulur survey: bad scale {ax} {ay}")
-        return False
-    log(f"  baulur survey: scale - one unit of X = {ax[0]:.2f},{ax[1]:.2f} px, of Y = {ay[0]:.2f},{ay[1]:.2f} px "
-        f"(matched {nX} and {nY} marks)")
+    cX = np.linalg.lstsq(np.array(rows_x), np.array(bx, float), rcond=None)[0]
+    cY = np.linalg.lstsq(np.array(rows_y), np.array(by, float), rcond=None)[0]
+    err = float(np.abs(np.array(rows_x) @ cX - np.array(bx)).mean() + np.abs(np.array(rows_y) @ cY - np.array(by)).mean())
     def to_xy(cx, cy, p):
-        u, v = p[0] - W / 2.0, p[1] - H / 2.0
-        X = (u * ay[1] - v * ay[0]) / det
-        Y = (v * ax[0] - u * ax[1]) / det
-        return cx + X, cy + Y
-    span_x = W / max(0.2, abs(ax[0])) * 0.8
-    span_y = H / max(0.2, abs(ay[1])) * 0.8
+        f = _phi(p, W, H)
+        return cx + float(np.dot(f, cX)), cy + float(np.dot(f, cY))
+    spx = abs(to_xy(0, 0, (W * 0.9, H / 2))[0] - to_xy(0, 0, (W * 0.1, H / 2))[0])
+    spy = abs(to_xy(0, 0, (W / 2, H * 0.9))[1] - to_xy(0, 0, (W / 2, H * 0.1))[1])
+    log(f"  baulur survey: scale measured from {len(rows_x)} matches (mean error {err:.1f}); a view covers "
+        f"about {spx:.0f} x {spy:.0f}")
+    if spx < 100 or spy < 60 or err > 6:
+        log("  ! baulur survey: the scale looks wrong - stopped")
+        return False
+    span_x, span_y = spx * 0.85, spy * 0.85
     xs = [int(span_x / 2)]
     while xs[-1] + span_x / 2 < 1199:
-        xs.append(int(min(1199 - span_x / 2 + 40, xs[-1] + span_x)))
+        xs.append(int(min(1199 - span_x / 2 + 30, xs[-1] + span_x)))
     ys = [int(span_y / 2)]
     while ys[-1] + span_y / 2 < 1199:
-        ys.append(int(min(1199 - span_y / 2 + 40, ys[-1] + span_y)))
+        ys.append(int(min(1199 - span_y / 2 + 30, ys[-1] + span_y)))
     log(f"  baulur survey: {len(xs) * len(ys)} views (x {xs}, y {ys})")
+    ax = [list(map(float, cX))]
+    ay = [list(map(float, cY))]
     found = []
     for cy in ys:
         for cx in xs:
@@ -413,6 +434,8 @@ def survey(g, sleep, kingdom=None):
                 continue
             n0 = len(found)
             for p in v[0]:
+                if not (0.08 * W < p[0] < 0.92 * W and 0.08 * H < p[1] < 0.92 * H):
+                    continue
                 X, Y = to_xy(cx, cy, p)
                 if 0 <= X <= 1199 and 0 <= Y <= 1199 and not any(abs(X - a) < 8 and abs(Y - b) < 8 for a, b in found):
                     found.append((X, Y))
