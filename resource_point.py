@@ -224,7 +224,8 @@ def _top_xy(g, img):
     bw = cv2.cvtColor(cv2.copyMakeBorder(bw, 16, 16, 16, 16, cv2.BORDER_CONSTANT, value=255), cv2.COLOR_GRAY2BGR)
     for t in (lambda: " ".join(b[4] for b in smart._ocr_boxes(bw, "rp_topxy3.png", 3.0)),
               lambda: " ".join(b[4] for b in smart._ocr_boxes(crop, "rp_topxy.png", 3.0)),
-              lambda: smart._ocr_words(crop, "rp_topxy2.png", light=True, thr=170) or ""):
+              lambda: smart._ocr_words(crop, "rp_topxy2.png", light=True, thr=170) or "",
+              lambda: smart._ocr_words(crop, "rp_topxy4.png", light=True, thr=125) or ""):
         t = t()
         log(f"      top bar: '{t[:30]}'")
         m = re.search(r"x\W{0,2}(\d{1,4})\D{0,4}y\W{0,2}(\d{1,4})", t.lower().replace(" ", ""))
@@ -267,6 +268,7 @@ def _goto(g, sleep, x, y):
         g.click_rel(*fy); sleep(0.8)
         baulur._type_digits(y, sleep)
         sleep(0.4)
+        before = g.screenshot()
         g.click_rel(0.632, dy)                               # the blue magnifier right of the Y field
         sleep(3.5)
         img = g.screenshot()
@@ -274,6 +276,15 @@ def _goto(g, sleep, x, y):
         log(f"    resource_point: camera at {at} (wanted {x},{y})")
         if at and abs(at[0] - x) <= 2 and abs(at[1] - y) <= 2:
             return True
+        if at is None:                                       # the top bar was not read: the view must have moved
+            import numpy as np
+            H, W = img.shape[:2]
+            a_ = before[int(0.15 * H):int(0.85 * H), int(0.15 * W):int(0.85 * W)].astype(np.int16)
+            b_ = img[int(0.15 * H):int(0.85 * H), int(0.15 * W):int(0.85 * W)].astype(np.int16)
+            moved = float(np.abs(a_ - b_).mean())
+            log(f"    resource_point: top bar not read - the view changed by {moved:.1f}")
+            if moved > 12:
+                return True
         _dbg("camera", img)
         smart.recover_screen(g)
     return False
