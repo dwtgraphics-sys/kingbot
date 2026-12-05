@@ -691,3 +691,23 @@ def run(g, sleep, queues=None, round_wait_min=10, chain_next=True, kingdom=None,
     smart.recover_screen(g)
     log(f"  attack_baulur: {sent} army(ies) sent, {looked} camp(s) looked at")
     return True
+
+
+def explore6(g, sleep, x=705, y=672):
+    """Zooms out step by step at a known camp and photographs each step (which zoom shows the camp icon)."""
+    import pyautogui
+    import smart
+    if not smart.goto_map(g, sleep, "attack_baulur"):
+        return True
+    zoom_in(g, sleep)
+    goto_xy(g, sleep, x, y)
+    smart.recover_screen(g)
+    sx, sy = g.to_screen(0.5, 0.5)
+    pyautogui.moveTo(sx - 20, sy); sleep(0.2); pyautogui.moveTo(sx, sy); sleep(0.3)
+    for i in range(1, 9):
+        pyautogui.scroll(-5 * 120); sleep(1.6)
+        img = g.screenshot()
+        _shot(g, f"baulur_e7_{i}.png", img)
+        log(f"  baulur explore6: step {i}: camp icons {camp_icons(img)} filter {_filter_header(img)[:2]}")
+    zoom_in(g, sleep)
+    return True

@@ -10207,6 +10207,8 @@ def attack_baulur(g, sleep, explore=False, steps=4, survey=False, kingdom=None, 
         return True
     if explore == 5:
         return baulur.explore5(g, sleep)
+    if explore == 6:
+        return baulur.explore6(g, sleep)
     return baulur.run(g, sleep, queues=queues, round_wait_min=round_wait_min, chain_next=chain_next,
                       kingdom=kingdom, dry_run=dry_run)
 
