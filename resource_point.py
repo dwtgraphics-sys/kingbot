@@ -154,23 +154,24 @@ def _stands(bx):
 
 
 def _open_kinds(g, sleep, rx, ry, kind):
-    """Tap the Resource Center row, then roll the list down until the chosen kind's card shows whole
-    (its BUILD button, its 'Unlocked when' text, or its X/Y). -> (screenshot, boxes)."""
-    import pyautogui
+    """Make the chosen kind's card show whole under the opened Resource Center (its BUILD, its 'Unlocked when'
+    text, or its X/Y): tap the row only when it is closed, roll the list up otherwise. -> (screenshot, boxes)."""
+    import smart
+    taps = 0
     img = g.screenshot()
     bx = _boxes(g, img)
-    if not any("safe harbor" in b[3] or "granary" in b[3] or "wood lot" in b[3] for b in bx):
-        g.click_rel(rx, ry); sleep(2.5)                      # still closed (the game remembers an open row)
-        img = g.screenshot()
-        bx = _boxes(g, img)
-    for _ in range(5):
+    for _ in range(7):
         title = next((b for w in KINDS[kind] for b in bx if w in b[3]), None)
         if title and any(abs(b[0] - title[0]) < 0.12 and b[1] > title[1] + 0.03 and
                          (b[3].strip().startswith("build") or "unlocked" in b[3] or re.search(r"x\s*[:;.]\s*\d", b[3]))
                          for b in bx):
             break
-        import smart
-        smart._drag(g, 0.68, 0.70, 0.68, 0.42); sleep(1.8)   # the list rolls by dragging (the wheel barely moves it)
+        row = next((b for b in bx if "resource center" in b[3] or "resource centre" in b[3]), None)
+        opened = any("safe harbor" in b[3] or "granary" in b[3] or "wood lot" in b[3] or "mother lode" in b[3] for b in bx)
+        if row and not opened and taps < 2:
+            g.click_rel(0.45, row[1]); sleep(2.5); taps += 1   # the row is closed: open it
+        else:
+            smart._drag(g, 0.50, 0.70, 0.50, 0.40, 0.8); sleep(1.8)
         img = g.screenshot()
         bx = _boxes(g, img)
     return img, bx
