@@ -159,3 +159,114 @@ def explore4(g, sleep, zoom=14):
         log(f"  baulur explore4: tapped the camp at {c}")
     smart.recover_screen(g)
     return True
+
+
+# ------------------------------------------------------------------ map helpers
+def _type_digits(n, sleep):
+    from common import press_key
+    for _ in range(5):
+        press_key("backspace"); sleep(0.06)
+    for ch in str(int(n)):
+        press_key(ch); sleep(0.1)
+
+
+def goto_xy(g, sleep, x, y):
+    """The coordinate bar at the top of the map: tap it, type X and Y, tap the magnifier. The camera centres there."""
+    import smart
+    if not smart.goto_map(g, sleep, "attack_baulur"):
+        return False
+    g.click_rel(0.19, 0.021); sleep(1.8)
+    g.click_rel(0.497, 0.290); sleep(0.8)
+    _type_digits(x, sleep)
+    g.click_rel(0.580, 0.290); sleep(0.8)
+    _type_digits(y, sleep)
+    sleep(0.4)
+    g.click_rel(0.632, 0.290); sleep(3.5)
+    return True
+
+
+def filter_panel(g, img=None):
+    """At the farthest zoom the map shows 'Battle List' / 'Filter' on the left -> the y of 'Barbarian Stronghold'."""
+    import smart
+    img = g.screenshot() if img is None else img
+    h, w = img.shape[:2]
+    boxes = smart._ocr_boxes(img[int(0.05 * h):int(0.62 * h), :int(0.13 * w)], "baulur_filter.png", 2.5)
+    txt = " ".join(b[4].lower() for b in boxes)
+    if "filter" not in txt and "barbarian" not in txt and "markers" not in txt:
+        return None
+    for b in boxes:
+        if "barbar" in b[4].lower() or "strongh" in b[4].lower():
+            return (int(0.05 * h) + (b[1] + b[3]) / 2.0 / 2.5) / h if False else (0.05 + ((b[1] + b[3]) / 2.0) / h)
+    return 0.306
+
+
+def zoom_max(g, sleep):
+    """Scroll out until the Filter panel shows (the farthest zoom). True when it does."""
+    import pyautogui
+    import random
+    for attempt in range(3):
+        sx, sy = g.to_screen(0.5 + random.uniform(-0.02, 0.02), 0.5 + random.uniform(-0.02, 0.02))
+        pyautogui.moveTo(sx - 30, sy - 20); sleep(0.2)
+        pyautogui.moveTo(sx, sy); sleep(0.3)
+        for i in range(8):
+            pyautogui.scroll(-5 * 120); sleep(0.9)
+        sleep(1.5)
+        if filter_panel(g) is not None:
+            return True
+    return False
+
+
+def zoom_in(g, sleep, steps=8):
+    import pyautogui
+    sx, sy = g.to_screen(0.5, 0.5)
+    pyautogui.moveTo(sx - 20, sy); sleep(0.2)
+    pyautogui.moveTo(sx, sy); sleep(0.3)
+    for i in range(int(steps)):
+        pyautogui.scroll(5 * 120); sleep(0.9)
+    sleep(1.5)
+
+
+def stronghold_on(g, sleep):
+    """Ticks 'Barbarian Stronghold' in the Filter panel when it is not ticked (green tick = on)."""
+    import cv2
+    yb = filter_panel(g)
+    if yb is None:
+        return False
+    img = g.screenshot()
+    H, W = img.shape[:2]
+    box = img[int((yb - 0.02) * H):int((yb + 0.02) * H), int(0.005 * W):int(0.032 * W)]
+    hsv = cv2.cvtColor(box, cv2.COLOR_BGR2HSV)
+    green = float(((hsv[..., 0] > 40) & (hsv[..., 0] < 85) & (hsv[..., 1] > 120) & (hsv[..., 2] > 120)).mean())
+    if green < 0.15:
+        g.click_rel(0.018, yb); sleep(2.0)
+        log("    baulur: 'Barbarian Stronghold' ticked in the map filter")
+    return True
+
+
+def explore5(g, sleep):
+    import smart
+    ok = goto_xy(g, sleep, 885, 284)
+    img = g.screenshot(); _shot(g, "baulur_e5_goto.png", img)
+    log(f"  baulur explore5: went to 885,284 ({ok})")
+    smart.recover_screen(g)
+    z = zoom_max(g, sleep)
+    log(f"  baulur explore5: farthest zoom {z}")
+    if z:
+        stronghold_on(g, sleep)
+        img = g.screenshot(); _shot(g, "baulur_e5_max_a.png", img)
+        log(f"  baulur explore5: camps at 885,284 {camp_icons(img)}")
+        zoom_in(g, sleep)
+        goto_xy(g, sleep, 785, 284)
+        smart.recover_screen(g)
+        if zoom_max(g, sleep):
+            img = g.screenshot(); _shot(g, "baulur_e5_max_b.png", img)
+            log(f"  baulur explore5: camps at 785,284 {camp_icons(img)}")
+        zoom_in(g, sleep)
+        goto_xy(g, sleep, 885, 384)
+        smart.recover_screen(g)
+        if zoom_max(g, sleep):
+            img = g.screenshot(); _shot(g, "baulur_e5_max_c.png", img)
+            log(f"  baulur explore5: camps at 885,384 {camp_icons(img)}")
+        zoom_in(g, sleep)
+    smart.recover_screen(g)
+    return True
