@@ -311,7 +311,62 @@ def _place_button(g, img):
     return None
 
 
-def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", marker_text="", force=False, only_char="", **_ignored):
+MAX_TRIES = 12
+
+
+def _spots(x, y, search):
+    """The spot itself, then spots around it (every 3 tiles), nearest first, inside +-search; at most MAX_TRIES."""
+    search = max(0, min(20, int(search or 0)))
+    pts = [(x, y)]
+    vals = sorted({v for k in range(0, search + 1, 3) for v in (k, -k)} | {search, -search})
+    cand = sorted({(dx, dy) for dx in vals for dy in vals}, key=lambda d: (d[0] ** 2 + d[1] ** 2, d))
+    for dx, dy in cand:
+        if (dx, dy) != (0, 0) and 0 < x + dx < 1200 and 0 < y + dy < 1200:
+            pts.append((x + dx, y + dy))
+    return pts[:MAX_TRIES]
+
+
+def _try_spot(g, sleep, kind, x, y):
+    """One spot: camera there, Territory -> BUILD on the card -> the placement card's BUILD.
+    -> (bx, by) of a blue BUILD | 'grey' | 'stop' (something else went wrong)."""
+    import smart
+    if not _goto(g, sleep, x, y):
+        log(f"  ! resource_point: the camera did not go to {x},{y} (frames rp_coords_dialog, rp_camera)")
+        return "stop"
+    smart.recover_screen(g)
+    if not _territory(g, sleep):
+        return "stop"
+    img = g.screenshot()
+    b = _build_button(g, kind, img)                          # the game kept the cards open where they were
+    if not isinstance(b, tuple):
+        row = _center_row(g, sleep)
+        if not row:
+            log("  ! resource_point: the Resource Center was not found again after moving the camera")
+            _close(g, sleep)
+            return "stop"
+        img, _bx = _open_kinds(g, sleep, row[0], row[1], kind)
+        b = _build_button(g, kind, img)
+    if not isinstance(b, tuple):
+        _dbg("kinds2", img)
+        log(f"  ! resource_point: BUILD under {KIND_NAMES[kind]} not found again ({b}) (frame rp_kinds2)")
+        _close(g, sleep)
+        return "stop"
+    g.click_rel(*b); sleep(4)
+    img = g.screenshot()
+    _dbg("placing", img)
+    ok = _place_button(g, img)
+    if ok is None:
+        log("  ! resource_point: the placement's BUILD button was not seen (frame rp_placing)")
+        smart.recover_screen(g)
+        return "stop"
+    if ok == "grey":
+        log(f"    resource_point: X:{x} Y:{y} refused by the game (grey BUILD) - next spot")
+        smart.recover_screen(g)
+        return "grey"
+    return ok
+
+
+def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", marker_text="", force=False, only_char="", search=10, **_ignored):
     import smart
     import baulur
     kind = str(kind or "granary").lower()
@@ -385,39 +440,19 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
     _dbg("kinds_ok", img)
     _close(g, sleep)
 
-    # 3) camera to X/Y, then BUILD -> the building is placed where the camera looks
-    if not _goto(g, sleep, x, y):
-        log(f"  ! resource_point: the camera did not go to {x},{y} (frames rp_coords_dialog, rp_camera)")
-        return "retry"
-    smart.recover_screen(g)
-    if not _territory(g, sleep):
-        return "retry"
-    img = g.screenshot()
-    b = _build_button(g, kind, img)                          # the game kept the cards open where they were
-    if not isinstance(b, tuple):
-        row = _center_row(g, sleep)
-        if not row:
-            log("  ! resource_point: the Resource Center was not found again after moving the camera")
-            _close(g, sleep)
+    # 3) camera to X/Y, then BUILD -> the building is placed where the camera looks.
+    #    v643 (owner, 6 Dec): when the game greys BUILD (a barbarian, a city or a tree on the spot), try the spots
+    #    around it, nearest first, up to `search` tiles in every direction (default 10), `MAX_TRIES` spots per run.
+    ok = None
+    for (px, py) in _spots(x, y, search):
+        r = _try_spot(g, sleep, kind, px, py)
+        if isinstance(r, tuple):
+            ok, x, y = r, px, py
+            break
+        if r == "stop":
             return "retry"
-        img, _bx = _open_kinds(g, sleep, row[0], row[1], kind)
-        b = _build_button(g, kind, img)
-    if not isinstance(b, tuple):
-        _dbg("kinds2", img)
-        log(f"  ! resource_point: BUILD under {KIND_NAMES[kind]} not found again ({b}) (frame rp_kinds2)")
-        _close(g, sleep)
-        return "retry"
-    g.click_rel(*b); sleep(4)
-    img = g.screenshot()
-    _dbg("placing", img)
-    ok = _place_button(g, img)
-    if ok is None:
-        log("  ! resource_point: the placement's BUILD button was not seen (frame rp_placing)")
-        smart.recover_screen(g)
-        return "retry"
-    if ok == "grey":
-        log("  - resource_point: the game greys BUILD here (the spot is not free alliance territory) - not placed (frame rp_placing)")
-        smart.recover_screen(g)
+    if not ok:
+        log(f"  - resource_point: no free spot within {search} tiles of {x},{y} this time - trying again later")
         return "retry"
     g.click_rel(*ok); sleep(3)
     img = g.screenshot()
