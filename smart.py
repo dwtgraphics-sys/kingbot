@@ -8344,6 +8344,22 @@ PROFILE_WORDS = ("kill points", "civilization", "achievement", "rankings", "comm
 _SETTINGS_OPEN = [False]
 
 
+def _profile_words_seen(img):
+    """v646: the governor profile is taken as open only when TWO of PROFILE_WORDS are on the screen. One word was
+    not enough: on 5 Dec (vps-04-c001, W85) the quest 'Land of Civilization' in the city's quest list counted as
+    the profile, and the bot pressed the Settings spot (0.244,0.910) on the city."""
+    try:
+        found = set()
+        for *_xy, t in _ocr_boxes(img, "profchk.png", 1.8):
+            tl = t.lower()
+            for wd in PROFILE_WORDS:
+                if wd in tl:
+                    found.add(wd)
+        return len(found) >= 2
+    except Exception:
+        return False
+
+
 def _open_characters(g, sleep):
     """Governor profile -> Settings -> Characters (the Account page). v408: Settings and Characters are found by
     their words - on the new vps-01 account the old fixed point for Settings was the Commanders button, so the
@@ -8355,7 +8371,7 @@ def _open_characters(g, sleep):
         g.click_rel(0.030, 0.040); sleep(3)                  # anything on it is pressed - on a new character the
         img = g.screenshot()                                 # tutorial guide ("Visit the Academy") swallows the tap
         gear = [p for p in (g.find_image("profile_settings", 0.85, img=img, find_all=True) or []) if p[0] < 0.35 and p[1] > 0.7]
-        if gear or _ocr_find(img, PROFILE_WORDS):
+        if gear or _profile_words_seen(img):
             break
         log("  profile: the governor profile did not open" + (" - trying once more" if not _try else ""))
         if not _try:
@@ -8583,7 +8599,7 @@ def read_conduct(g, sleep):
         try:
             _pimg = g.screenshot()
             _gear = [p for p in (g.find_image("profile_settings", 0.85, img=_pimg, find_all=True) or []) if p[0] < 0.35 and p[1] > 0.7]
-            if _gear or _ocr_find(_pimg, PROFILE_WORDS):
+            if _gear or _profile_words_seen(_pimg):
                 _hit = (_gear[0][0], _gear[0][1], "gear icon") if _gear else _ocr_find(_pimg, ("setting",), (0.0, 0.70, 1.0, 1.0))
                 break
         except Exception:
