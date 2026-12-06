@@ -10418,3 +10418,11 @@ def leader_resource_point(g, sleep, kind="granary", x=0, y=0, marker=True, marke
 
 
 SMART["leader_resource_point"] = leader_resource_point
+
+
+def marker_probe(g, sleep, **kw):
+    import resource_point
+    return resource_point.marker_probe(g, sleep, **kw)
+
+
+SMART["marker_probe"] = marker_probe

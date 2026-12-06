@@ -514,3 +514,32 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
         log("  - resource_point: no marker stood on an old point the bot saw - no marker placed")
     smart.recover_screen(g)
     return True
+
+
+def marker_probe(g, sleep, x=66, y=59, only_char="", **_):
+    """v649 (test only): look at how the game offers the alliance marker on the resource point - camera to X/Y,
+    tap the building, frame rp_mark1; tap a 'mark' button if one is read, frame rp_mark2; nothing is confirmed."""
+    import smart
+    try:
+        import health_link
+        who = health_link.char() or "default"
+    except Exception:
+        who = "default"
+    if only_char and str(only_char).lower() not in str(who).lower():
+        log(f"  - marker_probe: meant for {only_char}, the game is on {who} - nothing done")
+        return True
+    if not _goto(g, sleep, int(x), int(y)):
+        log("  ! marker_probe: camera did not move")
+        return True
+    smart.recover_screen(g)
+    g.click_rel(*GHOST); sleep(2.5)
+    img = g.screenshot(); _dbg("mark1", img)
+    bx = _boxes(g, img)
+    log("  marker_probe: words " + " | ".join(b[3][:18] for b in bx[:30]))
+    m = next((b for b in bx if "mark" in b[3]), None)
+    if m:
+        g.click_rel(m[0], m[1]); sleep(2.5)
+        img = g.screenshot(); _dbg("mark2", img)
+        log("  marker_probe: after 'mark': " + " | ".join(b[3][:18] for b in _boxes(g, img)[:30]))
+    _close(g, sleep)
+    return True
