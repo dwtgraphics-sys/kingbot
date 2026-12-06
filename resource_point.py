@@ -360,10 +360,49 @@ def _try_spot(g, sleep, kind, x, y):
         smart.recover_screen(g)
         return "stop"
     if ok == "grey":
-        log(f"    resource_point: X:{x} Y:{y} refused by the game (grey BUILD) - next spot")
-        smart.recover_screen(g)
+        log(f"    resource_point: X:{x} Y:{y} refused by the game (grey BUILD) - dragging the building around it")
+        r = _drag_ghost(g, sleep)
+        if isinstance(r, tuple):
+            return r
+        _leave_placing(g, sleep)
         return "grey"
     return ok
+
+
+GHOST = (0.4915, 0.493)        # where the game puts the building to place (the middle of the view)
+
+
+def _drag_ghost(g, sleep):
+    """v643 (owner): the building waits at the middle of the view; drag it to the free ground around (about +-10
+    tiles at this zoom, nearest first) until the game shows its BUILD blue -> (x, y) of that BUILD, else None."""
+    import smart
+    offs = sorted({(dx, dy) for dx in (-0.26, -0.13, 0.0, 0.13, 0.26) for dy in (-0.22, -0.11, 0.0, 0.11, 0.22)} - {(0.0, 0.0)},
+                  key=lambda d: (d[0] ** 2 + d[1] ** 2, d))[:MAX_TRIES]
+    cur = GHOST
+    for dx, dy in offs:
+        to = (GHOST[0] + dx, GHOST[1] + dy)
+        smart._drag(g, cur[0], cur[1], to[0], to[1], 0.7); sleep(1.8)
+        cur = to
+        img = g.screenshot()
+        ok = _place_button(g, img)
+        if isinstance(ok, tuple):
+            _dbg("placing", img)
+            log(f"    resource_point: the building fits {dx:+.2f},{dy:+.2f} of the view away from the spot - BUILD is blue")
+            return ok
+        if ok is None:                                       # the card is gone: the drag left the placement
+            _dbg("drag_lost", img)
+            log("    resource_point: the placement card went away while dragging (frame rp_drag_lost)")
+            return None
+    _dbg("placing", g.screenshot())
+    return None
+
+
+def _leave_placing(g, sleep):
+    """Out of the placement without ESC: Space (city view) ends it; then the normal recovery."""
+    import smart
+    from common import press_key
+    press_key("space"); sleep(4)
+    smart.recover_screen(g)
 
 
 def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", marker_text="", force=False, only_char="", search=10, **_ignored):
