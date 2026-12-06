@@ -748,7 +748,7 @@ def _send_army_queue(g, sleep, q):
     try:
         ty = [str(x) for x in (q.get("types") or []) if str(x) in ("infantry", "cavalry", "archer", "siege")]
         lo, hi = int(q.get("count_min") or 0), int(q.get("count_max") or 0)
-        n = random.randint(min(lo, hi), max(lo, hi)) if max(lo, hi) > 0 else 0
+        n = max(lo, hi)                                      # v646 (owner rules 5 Dec: no random patterns) - the upper count
         c1, c2 = str(q.get("commander1") or ""), str(q.get("commander2") or "")
         if c1 or len(ty) == 1:
             _build_army(g, sleep, 0, c1, c2, ty[0] if len(ty) == 1 else "", n if len(ty) == 1 else 0)
@@ -967,14 +967,14 @@ def gather_gems(g, sleep, max_armies=4, day_limit=1200, max_level=0, search_radi
             dd = _gem_day()
             if not dd.get("target") or not (int(day_min) <= int(dd["target"]) <= int(day_max)):
                 import json as _j
-                dd["target"] = random.randint(int(min(day_min, day_max)), int(max(day_min, day_max)))
+                dd["target"] = int(max(day_min, day_max))     # v646: the day's cap is the upper value, no random pick
                 try:
                     _j.dump(dd, open(os.path.join(BASE, "gems_day.json"), "w"))
                 except Exception:
                     pass
             day_limit = int(dd["target"])
         if count_on and turn_on:
-            turn_target = random.randint(int(min(turn_min, turn_max)), int(max(turn_min, turn_max)))
+            turn_target = int(max(turn_min, turn_max))       # v646: upper value, no random pick
         if attack_return_on:
             try:
                 left = max(1, int(attack_wait_min or 5)) * 60 - (time.time() - RECALL_STATE["done"])
@@ -1055,7 +1055,7 @@ def gather_gems(g, sleep, max_armies=4, day_limit=1200, max_level=0, search_radi
             log(f"  gather_gems: gem deposit seen at {rx:.2f},{ry:.2f}")
             if avoid_combat_zones and _combat_near(g.screenshot(), rx, ry):
                 continue
-            sleep(random.uniform(0.6, 2.4))                      # TASK-01: jitter - not the same rhythm every time
+            sleep(1.0)                                           # v646: fixed wait (owner rules 5 Dec: no jitter)
             _click_landing(g, rx, ry, sleep, waits=2); sleep(3)       # zooms in on that spot
             mine = g.find_image("gem_mine_core", 0.7)
             if mine:
