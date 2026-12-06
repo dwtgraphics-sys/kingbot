@@ -265,7 +265,8 @@ PAUSE_LOGGED = [0]
 
 def in_daily_pause(settings=None):
     """v82: the bot rests every day before the game reset (00:00 UTC) and starts again right at the reset.
-    Default 23:30-00:00 UTC (= 03:30-04:00 Muscat). Dashboard key daily_pause {"from": "HH:MM", "to": "HH:MM"} (UTC)."""
+    Default 23:30-00:00 UTC (= 03:30-04:00 Muscat). Dashboard key daily_pause {"from": "HH:MM", "to": "HH:MM"} (UTC).
+    v642 (owner): an optional second window from2/to2 (UTC). Returns the window ("HH:MM-HH:MM") or False."""
     d = (settings or ctl.data or {}).get("daily_pause") or {"from": "23:30", "to": "00:00"}
     if d.get("off"):
         return False
@@ -274,8 +275,38 @@ def in_daily_pause(settings=None):
     def mins(t):
         h, m = str(t).split(":")
         return int(h) * 60 + int(m)
-    a, b = mins(d.get("from", "23:30")), mins(d.get("to", "00:00"))
-    return (a <= cur < b) if a < b else (cur >= a or cur < b)
+    wins = [(d.get("from", "23:30"), d.get("to", "00:00"))]
+    if d.get("from2") and d.get("to2"):
+        wins.append((d["from2"], d["to2"]))
+    for fa, fb in wins:
+        try:
+            a, b = mins(fa), mins(fb)
+        except Exception:
+            continue
+        if (a <= cur < b) if a < b else (cur >= a or cur < b):
+            return f"{fa}-{fb}"
+    return False
+
+
+PAUSE_CLOSED = [None]          # v642: the break window in which the game was already closed
+
+
+def pause_close_game(settings, win):
+    """v642 (owner): 'close the game during the break' - once per break; the normal start-up opens it again after."""
+    d = (settings or ctl.data or {}).get("daily_pause") or {}
+    if not d.get("close_game"):
+        return
+    key = datetime.datetime.utcnow().strftime("%Y-%m-%d ") + str(win)
+    if PAUSE_CLOSED[0] == key:
+        return
+    PAUSE_CLOSED[0] = key
+    import subprocess
+    log(f"Daily break {win} UTC: closing the game client - it opens again when the break ends.")
+    for exe in ("MASS.exe", "UnityCrashHandler64.exe"):
+        try:
+            subprocess.run(["taskkill", "/f", "/im", exe], capture_output=True, timeout=30)
+        except Exception:
+            pass
 
 
 def _daycheck(name=None, ok=None):
@@ -3064,10 +3095,12 @@ def main():
                         continue
                 except Exception as e:
                     log(f"! freeze_until not understood: {fz!r} ({e!r})")
-            if in_daily_pause(settings):
+            _pw = in_daily_pause(settings)
+            if _pw:
                 if time.time() - PAUSE_LOGGED[0] > 600:
-                    log("Daily pause before the game reset (00:00 UTC). Kingbot starts again at the reset.")
+                    log(f"Daily break {_pw} UTC - Kingbot starts again when it ends.")
                     PAUSE_LOGGED[0] = time.time()
+                pause_close_game(settings, _pw)
                 idle(60, state="sleeping")
                 continue
             if not in_schedule(settings):
