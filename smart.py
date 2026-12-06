@@ -4506,7 +4506,9 @@ def events(g, sleep, max_tabs=8, max_claims=20):
     for _tab in range(int(max_tabs)):
         img = g.screenshot()
         cv2.imwrite(os.path.join(BASE, "claude_out", "events_hub.png"), img)
-        dots = [d for d in _red_badges(img, 0.02, 0.36, 0.12, 0.95) if (round(d[0], 2), round(d[1], 2)) not in seen]
+        # v647: on a 4:3 game window (946x710, vps-04-c001) the hub is a centred window and the tab dots stand at
+        # x 0.377 - just outside the old box (to 0.36), so no tab was opened and a ready CLAIM stayed (5 Dec).
+        dots = [d for d in _red_badges(img, 0.02, 0.392, 0.12, 0.95) if (round(d[0], 2), round(d[1], 2)) not in seen]
         if not dots:
             break
         dx, dy = dots[0]

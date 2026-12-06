@@ -942,6 +942,11 @@ def recover_screen(g=None, tries=4):
                 log("  ! the kingdom history (chronicle) was open - closing it with its X")   # brown cross
                 g.click_rel(*cx[0]); time.sleep(2)
                 continue
+            hx = g.find_image("btn_x_hub", 0.85, img=img)     # v647: the Events hub as a centred window (4:3 game
+            if hx and 0.60 < hx[0][0] < 0.92 and hx[0][1] < 0.40:   # window, 5 Dec): a faint brown cross on its frame
+                log("  ! the Events window was open - closing it with its X")
+                g.click_rel(*hx[0]); time.sleep(2)
+                continue
             if shop_offer(img):                                # v457: any offer of this kind ("Muster the Men - EUR 4.99")
                 log("  ! a shop offer (orange price button) was open - closing it with its X (nothing bought)")
                 g.click_rel(0.758, 0.232); time.sleep(2)
