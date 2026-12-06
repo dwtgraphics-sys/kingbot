@@ -3127,6 +3127,9 @@ def rally_fort(g, sleep, level=10, preset=1, minutes=5, archers_only=True,
     count (0 = the maximum the commander can lead). Without a commander name the saved loadout
     <preset> is used as before. Never uses AP items or gems."""
     import time as _t
+    import daily_counts
+    if daily_counts.reached("rally_fort", "fort rallies"):  # v645 (owner): 15 a day by default
+        return True
     if not (primary_commander or "").strip():                       # TASK-07: per-task commander preset
         primary_commander, secondary_commander = _preset("rallies")
     apv = read_action_points(g, sleep, "the fort rally")       # v422 (owner): read before every rally
@@ -3283,6 +3286,8 @@ def rally_fort(g, sleep, level=10, preset=1, minutes=5, archers_only=True,
             stat("rally")
         except Exception:
             pass
+        import daily_counts
+        daily_counts.bump("rally_fort")
         log(f"  rally_fort: rally launched on a level {level} fort with loadout {preset}"
             + (" (archers)" if archers_only else "") + f", {minutes} min")
     if _on_map(g):

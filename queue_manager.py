@@ -1047,6 +1047,9 @@ def send_scout(g, sleep, name):
         g.click_rel(*spot); sleep(2.5)
         log("    scout: Scout Camp reached from the queue row - Explore pressed")
         return _scout_send_window(g, sleep, name)
+    import daily_counts
+    if daily_counts.reached("scout", "scouts sent"):      # v645 (owner): 10 a day by default
+        return False
     smart.recover_screen(g)
     pt = smart.find_building(g, sleep, "scout_camp")
     if not pt:
@@ -1084,6 +1087,9 @@ def _scout_send_window(g, sleep, name):
     close_gem_dialogs(g)
     if not sent:
         smart._save_failure(g, "scout_after", note="no Explore / Send button found")
+    if sent:
+        import daily_counts
+        daily_counts.bump("scout")
     log(f"  scout: {name} " + ("sent to explore" if sent else "NOT sent (button not found)"))
     smart.recover_screen(g)
     return sent

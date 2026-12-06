@@ -2525,6 +2525,11 @@ def one_round(settings):
     tasks = city.expand(tasks)                               # v616: City Tasks -> its own routines
     health_link.tick()                                       # v617: 24 h without a reading -> SAFE_MODE
     health_link.set_task_caps(tasks)                         # v626: each task's daily limit per character
+    try:
+        import daily_counts
+        daily_counts.set_limits(tasks)                       # v645: scouts / fort rallies a day
+    except Exception as e:
+        log(f"  daily limits not read ({e!r})")
     health_link.publish()
     tasks = day_order(tasks, settings)                       # v331: each day of the week its own order
     tasks = march_priority(tasks, settings.get("march_control") or {})   # TASK-06
