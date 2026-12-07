@@ -92,8 +92,17 @@ def _one(g, sleep, i, q):
     return "sent"
 
 
-def run(g, sleep, queues=None, **_ignored):
+def run(g, sleep, queues=None, only_char="", **_ignored):
     import smart
+    if only_char:
+        try:
+            import health_link
+            who = health_link.char() or ""
+        except Exception:
+            who = ""
+        if str(only_char).lower() not in str(who).lower():
+            log(f"  - fill_pass: meant for {only_char}, the game is on {who or '?'} - nothing done")
+            return True
     qs = [q for q in (queues or []) if isinstance(q, dict) and q.get("on")]
     if not qs:
         log("  - fill_pass: no troop queue is switched on")

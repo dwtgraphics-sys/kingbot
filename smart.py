@@ -10803,10 +10803,11 @@ def attack_baulur(g, sleep, explore=False, steps=4, survey=False, kingdom=None, 
 SMART["attack_baulur"] = attack_baulur
 
 
-def fill_pass(g, sleep, queues=None, **kw):
-    """v612: Fill Pass (fillpass.py) - reinforce a pass / alliance flag / fortress, one army per queue (max 2)."""
+def fill_pass(g, sleep, queues=None, only_char="", **kw):
+    """v612: Fill Pass (fillpass.py) - reinforce a pass / alliance flag / fortress, one army per queue (max 2).
+    v690: only_char - the coordinates belong to one kingdom, so the task can be tied to one character."""
     import fillpass
-    return fillpass.run(g, sleep, queues=queues)
+    return fillpass.run(g, sleep, queues=queues, only_char=only_char)
 
 
 SMART["fill_pass"] = fill_pass
