@@ -1818,6 +1818,7 @@ def _do_action(g, req):
             smart.recall_armies(g, sleep)
         elif do == "switch_character":
             prev = load_json(ROT_FILE, {}).get("name") or _active_char()
+            _keep_char_marches()                                 # v711
             res = smart.switch_character(g, sleep, name=req.get("name", ""), kingdom=req.get("kingdom", ""))
             smart.read_characters(g, sleep)
             cur = _active_char()
@@ -2115,6 +2116,7 @@ def _due_after_switch(rot=None):
 
 def _refresh_after_switch():
     """v137: read the new character's profile (name, power, KP, VIP) right after a switch and send it to the dashboard."""
+    _publish_other_chars()                                   # v711: the card of the other characters
     try:
         import control
         g = get_game()
@@ -2268,11 +2270,62 @@ def schedule_profile(settings, now=None):
     return eff
 
 
+MARCHES_BY_CHAR = os.path.join(BASE, "marches_by_char.json")
+
+
+def _keep_char_marches():
+    """v711 Phase 2 (FanBot "Other characters"): before leaving a character, keep what it has out (commanders, kind,
+    status, end time) so the dashboard can show every other character's armies, counted on from that read."""
+    import control
+    try:
+        who = (control.CITY.get("rotation") or {}).get("char") or _active_char()
+        if not who:
+            return
+        lst = control.CITY.get("deployed_marches") or control.CITY.get("marches") or []
+        base = None
+        for v in (control.CITY.get("marches_read_utc"),) + tuple(a.get("updated_at") for a in lst if isinstance(a, dict)):
+            try:
+                base = datetime.datetime.strptime(str(v)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc).timestamp()
+                break
+            except Exception:
+                continue
+        base = base or time.time()
+        out = []
+        for a in lst[:8]:
+            if not isinstance(a, dict):
+                continue
+            cm = a.get("commanders") if isinstance(a.get("commanders"), list) else [a.get("primary_commander"), a.get("secondary_commander")]
+            ts = a.get("timer_seconds")
+            out.append({"commanders": [str(x) for x in cm if x][:2], "status": a.get("status") or "", "kind": a.get("kind") or "",
+                        "target": str(a.get("target_label") or a.get("target") or "")[:40],
+                        "end": int(base + float(ts)) if ts not in (None, "") else None})
+        summ = control.CITY.get("deployed_marches_summary") or {}
+        store = load_json(MARCHES_BY_CHAR, {}) or {}
+        store[str(who)] = {"seen": int(time.time()), "out": len(out), "max": summ.get("total") or control.CITY.get("marches_max"),
+                           "list": out}
+        save_json(MARCHES_BY_CHAR, store)
+    except Exception as e:
+        log(f"  ! could not keep this character's armies: {e!r}")
+
+
+def _publish_other_chars():
+    """v711: city.other_chars = every kept character except the one playing now (newest first)."""
+    import control
+    try:
+        now = (control.CITY.get("rotation") or {}).get("char") or _active_char() or ""
+        store = load_json(MARCHES_BY_CHAR, {}) or {}
+        control.CITY["other_chars"] = sorted(({"name": k, **v} for k, v in store.items() if k != now),
+                                             key=lambda x: -int(x.get("seen") or 0))[:12]
+    except Exception:
+        pass
+
+
 def _do_switch(slot):
     """Switch the game to slot['name'] and check it. True = the game is on that character now."""
     g = get_game()
     if g is None:
         return False
+    _keep_char_marches()                                     # v711: what this character leaves out on the map
     g.focus()
     ctl.write_status(state="working", task="تبديل الشخصية إلى " + slot["name"])
     res = smart.switch_character(g, sleep, name=slot["name"], kingdom=slot.get("kingdom", ""))
@@ -3314,6 +3367,27 @@ def main():
             except Exception:
                 pass
             log(f"Round started (settings from {source}).")
+            _publish_other_chars()                           # v711: other characters' armies (kept per character)
+            try:                                             # v711: this character's last members reading
+                import leader_members as _lm, control as _c3, health_link as _hl
+                _w = _hl.char() or "default"
+                _m = (load_json(_lm.STATE, {}) or {}).get(_w)
+                if _m:
+                    _c3.CITY["members"] = dict(_m, char=_w)
+                else:
+                    _c3.CITY.pop("members", None)
+            except Exception:
+                pass
+            try:                                             # v711: subscription days left for the dashboard
+                import server_config, control as _c2
+                _sub = server_config.subscription()
+                if _sub:
+                    _c2.CITY["subscription"] = {"end": int(_sub["end"]), "days": _sub["days"], "frozen": _sub["frozen"],
+                                                "left_days": max(0, int((_sub["end"] - time.time()) // 86400))}
+                else:
+                    _c2.CITY.pop("subscription", None)
+            except Exception:
+                pass
             try:                                             # v685: back from the zoomed-out waiting view
                 if smart.PARKED[0] and find_window():
                     smart.unpark_view(Game(), sleep)

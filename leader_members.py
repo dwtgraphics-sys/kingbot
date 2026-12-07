@@ -92,6 +92,11 @@ def run(g, sleep, only_char="", **_):
     st[who] = {"at": time.strftime("%Y-%m-%d %H:%M"), "ranks": ranks,
                "total": total, "page": text[:800], "applications": apps}
     save_json(STATE, st)
+    try:                                                     # v711 Phase 2: the dashboard's Members card
+        import control
+        control.CITY["members"] = dict(st[who], char=who)
+    except Exception:
+        pass
     log(f"  leader_members: read - members {total or '?'} (leader + ranks), ranks {ranks or '?'}"
         + (", applications page read" if apps else ", no applications page found"))
     smart._ally_close(g, sleep)
