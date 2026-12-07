@@ -4474,7 +4474,7 @@ def _red_badges(img, x1=0.0, x2=1.0, y1=0.0, y2=1.0):
     return sorted(out, key=lambda p: p[1])
 
 
-def events(g, sleep, max_tabs=8, max_claims=20):
+def events(g, sleep, max_tabs=8, max_claims=40):
     """TASK-12: open the Events hub (picture 'icon_events', recorded once with record.py), go through the event tabs
     that show a red notification dot and press CLAIM on finished milestones. Only CLAIM buttons are pressed - never
     GO / BUY / gems; a gem window is answered NO."""
@@ -4502,40 +4502,151 @@ def events(g, sleep, max_tabs=8, max_claims=20):
                 log("  - events: the Events icon is not on the screen")
             return True
         g.click_rel(*pos); sleep(3)
-    claimed, seen = 0, set()
-    for _tab in range(int(max_tabs)):
-        img = g.screenshot()
-        cv2.imwrite(os.path.join(BASE, "claude_out", "events_hub.png"), img)
-        send_debug_frame("events_hub%d" % _tab, img, gap=0)
-        # v647: on a 4:3 game window (946x710, vps-04-c001) the hub is a centred window and the tab dots stand at
-        # x 0.377 - just outside the old box (to 0.36), so no tab was opened and a ready CLAIM stayed (5 Dec).
-        dots = [d for d in _red_badges(img, 0.02, 0.392, 0.12, 0.95) if (round(d[0], 2), round(d[1], 2)) not in seen]
-        if not dots:
-            break
-        dx, dy = dots[0]
-        seen.add((round(dx, 2), round(dy, 2)))
-        g.click_rel(max(0.05, dx - 0.08), dy + 0.02); sleep(2.5)        # the tab row under the dot
-        send_debug_frame("events_tab%d" % _tab, g.screenshot(), gap=0)
-        for _ in range(int(max_claims)):
-            if close_gem_dialogs(g):
-                log("  ! events: a gem window opened - answered NO, stopping")
-                recover_screen(g)
-                return True
-            c = g.find_image("btn_claim_green", 0.8) or g.find_image("btn_claim_obj", 0.8)
-            c = [p for p in (c or []) if p[0] > 0.36]                      # right side = reward rows only
-            if not c:
+    # v661 (owner, 7 Dec): every event tab with a red dot is opened - the list on the left is rolled to its end
+    # (Regular Events: Fill The Storehouse, Victorious Heart ... stand under the fold) - and every ready CLAIM of
+    # its reward list is pressed, the list rolled down too. A button is pressed only when it is green AND reads
+    # CLAIM (or matches the CLAIM picture): GO / BUY / anything else is never pressed.
+    import numpy as np
+
+    def _win(img):
+        """The hub window (the bright sheet on the dimmed game) -> (x1, y1, x2, y2) relative."""
+        hh, ww = img.shape[:2]
+        try:
+            v = cv2.cvtColor(cv2.GaussianBlur(img, (9, 9), 0), cv2.COLOR_BGR2HSV)[:, :, 2]
+            m = cv2.morphologyEx((v > 150).astype("uint8") * 255, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+            n_, _l, st, _c = cv2.connectedComponentsWithStats(m)
+            best = max(range(1, n_), key=lambda k: st[k][4]) if n_ > 1 else 0
+            if best:
+                x, y, bw, bh = st[best][:4]
+                r = (x / ww, y / hh, (x + bw) / ww, (y + bh) / hh)
+                if 0.40 <= r[2] - r[0] <= 0.97 and 0.40 <= r[3] - r[1] <= 1.0 and abs((r[0] + r[2]) / 2 - 0.5) < 0.08:
+                    return r
+        except Exception:
+            pass
+        return (0.222, 0.250, 0.778, 0.745) if ww / max(hh, 1) < 1.5 else (0.172, 0.02, 0.828, 0.98)
+
+    def _at(r, u, v):
+        return r[0] + u * (r[2] - r[0]), r[1] + v * (r[3] - r[1])
+
+    def _crop(img, r, u1, v1, u2, v2):
+        hh, ww = img.shape[:2]
+        (x1, y1), (x2, y2) = _at(r, u1, v1), _at(r, u2, v2)
+        return img[int(y1 * hh):int(y2 * hh), int(x1 * ww):int(x2 * ww)]
+
+    def _same(a, b):
+        try:
+            return a.shape == b.shape and float((cv2.absdiff(a, b).max(axis=2) > 40).mean()) < 0.004
+        except Exception:
+            return False
+
+    def _ready(img, r):
+        """Green buttons in the reward list's button column that read CLAIM -> [(x, y)] top to bottom."""
+        hh, ww = img.shape[:2]
+        (x1, y1), (x2, y2) = _at(r, 0.70, 0.30), _at(r, 0.99, 0.97)
+        X1, Y1 = int(x1 * ww), int(y1 * hh)
+        c = img[Y1:int(y2 * hh), X1:int(x2 * ww)].astype("int16")
+        bl, gr, rd = c[:, :, 0], c[:, :, 1], c[:, :, 2]
+        mask = ((gr > 130) & (gr > rd + 50) & (gr > bl + 50)).astype("uint8") * 255
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+        n_, _l, st, _c = cv2.connectedComponentsWithStats(mask)
+        tpl = [q for nm in ("btn_claim_green", "btn_claim_obj") for q in (g.find_image(nm, 0.8, img=img) or [])]
+        out = []
+        for k in range(1, n_):
+            x, y, bw, bh, ar = st[k]
+            if not (bw >= 0.035 * ww and bh >= 0.018 * hh and bw >= 1.8 * bh and ar > 0.55 * bw * bh):
+                continue
+            cx, cy = (X1 + x + bw / 2) / ww, (Y1 + y + bh / 2) / hh
+            ok = any(abs(q[0] - cx) < 0.04 and abs(q[1] - cy) < 0.03 for q in tpl)
+            word = ""
+            if not ok:
+                try:
+                    word = " ".join(_ocr_lines(img[Y1 + y:Y1 + y + bh, X1 + x:X1 + x + bw], "events_btn.png", scale=3)).lower()
+                except Exception:
+                    word = ""
+                ok = "clai" in word or "laim" in word
+            if ok:
+                out.append((cx, cy))
+            else:
+                log(f"    events: a green button at {cx:.3f},{cy:.3f} does not read CLAIM ('{word[:20]}') - not pressed")
+        return sorted(out, key=lambda q: q[1])
+
+    def _title(img, r):
+        try:
+            t = [x.strip() for x in _ocr_lines(_crop(img, r, 0.31, 0.06, 0.90, 0.26), "events_title.png", scale=2) if x.strip()]
+            t = [x for x in t if not any(ch.isdigit() for ch in x)]
+            return max(t, key=len)[:40] if t else "?"
+        except Exception:
+            return "?"
+
+    claimed, opened, quiet, shots = 0, 0, [], 0
+    r = _win(g.screenshot())
+    for _roll in range(9):                                       # the tab list, one screen of it at a time
+        seen = set()
+        for _tab in range(int(max_tabs)):
+            img = g.screenshot()
+            if _roll == 0 and _tab == 0:
+                cv2.imwrite(os.path.join(BASE, "claude_out", "events_hub.png"), img)
+            (lx1, ly1), (lx2, ly2) = _at(r, 0.0, 0.03), _at(r, 0.33, 0.97)
+            dots = [d for d in _red_badges(img, lx1, lx2, ly1, ly2) if round(d[1], 2) not in seen]
+            if not dots:
                 break
-            g.click_rel(*c[0]); sleep(2.5)
-            g.click_rel(0.5, 0.12); sleep(1.2)                              # close the reward card
-            claimed += 1
+            dx, dy = dots[0]
+            seen.add(round(dy, 2))
+            g.click_rel(_at(r, 0.16, 0)[0], min(dy + 0.03, _at(r, 0, 0.95)[1])); sleep(2.5)   # the tab under the dot
+            opened += 1
+            got, name = 0, None
+            for _down in range(4):                               # the reward list, rolled down three times at most
+                stuck = 0
+                for _ in range(int(max_claims)):
+                    if close_gem_dialogs(g):
+                        log("  ! events: a gem window opened - answered NO, stopping")
+                        recover_screen(g)
+                        return True
+                    page = g.screenshot()
+                    if name is None:
+                        name = _title(page, r)
+                    cs = _ready(page, r)
+                    if not cs:
+                        break
+                    g.click_rel(*cs[0]); sleep(2.2)
+                    g.click_rel(*_at(r, 0.62, 0.12)); sleep(1.0)   # the banner: closes a reward card, opens nothing
+                    after = g.screenshot()
+                    if _same(_crop(page, r, 0.31, 0.30, 0.99, 0.97), _crop(after, r, 0.31, 0.30, 0.99, 0.97)):
+                        stuck += 1
+                        if stuck >= 2:
+                            break
+                        continue
+                    stuck = 0
+                    got += 1
+                    if claimed + got >= int(max_claims):
+                        break
+                before = _crop(g.screenshot(), r, 0.31, 0.30, 0.99, 0.97)
+                _drag(g, *_at(r, 0.55, 0.86), *_at(r, 0.55, 0.50), 0.7); sleep(1.5)
+                if _same(before, _crop(g.screenshot(), r, 0.31, 0.30, 0.99, 0.97)):
+                    break                                        # the end of the list (or a page without a list)
+            claimed += got
+            if got:
+                log(f"  events: '{name}' - {got} reward(s) claimed")
+            else:
+                quiet.append(name or "?")
+                if shots < 3:                                    # a red dot and nothing to claim: its picture for the reader
+                    shots += 1
+                    send_debug_frame("events_tab%d" % shots, g.screenshot(), gap=3600)
             if claimed >= int(max_claims):
                 break
+        if claimed >= int(max_claims):
+            break
+        before = _crop(g.screenshot(), r, 0.0, 0.03, 0.30, 0.97)
+        _drag(g, *_at(r, 0.16, 0.86), *_at(r, 0.16, 0.36), 0.8); sleep(1.5)
+        if _same(before, _crop(g.screenshot(), r, 0.0, 0.03, 0.30, 0.97)):
+            break                                                # the end of the tab list
     try:
         if claimed:
             stat("events_claim", claimed)
     except Exception:
         pass
-    log(f"  events: {claimed} milestone reward(s) claimed")
+    log(f"  events: {claimed} reward(s) claimed, {opened} tab(s) with a red dot opened"
+        + (f"; nothing to claim on: {', '.join(quiet[:6])} (GO / BUY are never pressed)" if quiet else ""))
     recover_screen(g)
     return True
 
