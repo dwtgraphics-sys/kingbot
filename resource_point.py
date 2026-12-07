@@ -405,7 +405,43 @@ def _leave_placing(g, sleep):
     smart.recover_screen(g)
 
 
-def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", marker_text="", force=False, only_char="", search=10, **_ignored):
+def _march_builders(g, sleep, units=0):
+    """New Troop after the placement: units > 0 -> that many troops (typed), 0 -> the army the game fills in.
+    MARCH. -> True when the window closed (the army left)."""
+    import smart
+    import flag_credit as fc
+    for _ in range(3):
+        if g.find_image("btn_march", 0.78):
+            break
+        nt = g.find_image("btn_new_troop", 0.78)
+        if nt:
+            g.click_rel(*nt[0][:2])
+        sleep(2)
+    if not g.find_image("btn_march", 0.78):
+        _dbg("no_march", g.screenshot())
+        log("  ! resource_point: New Troop did not open after the placement (frame rp_no_march)")
+        return False
+    try:
+        if int(units or 0) > 0:
+            fc._one_troop(g, sleep, int(units))
+    except Exception as e:
+        log(f"    (resource_point: troop count not set: {e!r})")
+    _dbg("army", g.screenshot())
+    m = g.find_image("btn_march", 0.78)
+    g.click_rel(*m[0][:2]); sleep(3)
+    from common import close_gem_dialogs
+    if close_gem_dialogs(g):
+        log("  ! resource_point: a gem window opened at MARCH - answered NO")
+        return False
+    if g.find_image("btn_march", 0.78):
+        _dbg("stuck", g.screenshot())
+        log("  ! resource_point: the army did not leave (frame rp_stuck)")
+        return False
+    return True
+
+
+def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", marker_text="", force=False, only_char="", search=10,
+        units=0, **_ignored):
     import smart
     import baulur
     kind = str(kind or "granary").lower()
@@ -503,9 +539,16 @@ def run(g, sleep, kind="granary", x=0, y=0, marker=True, marker_type="old", mark
         cv2.imwrite(os.path.join(BASE, "claude_out", "rp_placed.png"), img)
     except Exception:
         pass
+    # v695: the placement only lays the foundation - the game then opens New Troop: an army must march there to
+    #       build it, else the spot stays 'Unoccupied' (6 Dec: the bot closed that window and reported 'placed').
+    sent = _march_builders(g, sleep, units)
+    if not sent:
+        log(f"  ! resource_point: the foundation at X:{x} Y:{y} got no army - the game removes it; trying again later")
+        smart.recover_screen(g)
+        return "retry"
     me.update({"last": [x, y], "placed": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": kind})
     st[who] = me; save_json(STATE, st)
-    log(f"  resource_point: {KIND_NAMES[kind]} placed at X:{x} Y:{y}")
+    log(f"  resource_point: {KIND_NAMES[kind]} placed at X:{x} Y:{y} and an army is marching to build it")
 
     # 4) the alliance marker (only a chosen type; 'the one on the old point' needs the old point's marker)
     if marker and marker_type and marker_type != "old":
