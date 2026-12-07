@@ -2797,6 +2797,13 @@ def one_round(settings):
                         wait_min = max(wait_min, 60)
                     if smart.TAVERN_LAST.get("gold_min") and smart.TAVERN_LAST.get("none_free"):
                         wait_min = min(wait_min, smart.TAVERN_LAST["gold_min"])
+                if name in ("train", "train_troops") and ok is True:   # v688: the saved training timers decide
+                    try:                                               # when the queues are looked at again
+                        import training as _tr
+                        if _tr.NEXT_LOOK[0] > time.time():
+                            wait_min = max(1.0, (_tr.NEXT_LOOK[0] - time.time()) / 60)
+                    except Exception:
+                        pass
                 if name == "daily_objectives" and ok is True and smart.OBJ_MORE[0]:
                     wait_min = 10                            # v521: more finished quests are waiting
                 state[name] = time.time() + wait_min * 60

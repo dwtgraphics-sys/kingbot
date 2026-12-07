@@ -61,6 +61,63 @@ COSTS = {"infantry": ("food", "wood", "gold"), "archer": ("wood", "stone", "gold
 RES_TOP = {"food": 0.698, "wood": 0.772, "stone": 0.836, "gold": 0.903}     # the amounts in the top bar (y 0.022)
 LAST_RUN = {}
 
+# v688 (owner, 7 Dec): the training timers are read once and kept in the bot's memory (per character, on disk - a
+# restart or a character switch keeps them). While every troop type is still training, the train task does nothing on
+# the screen (no Queue Overview, no drags). The first look comes 10-15 min after the earliest batch ends.
+MEMO_FILE = os.path.join(BASE, "train_timers.json")
+NEXT_LOOK = [0.0]
+
+
+def _memo_all():
+    from common import load_json
+    d = load_json(MEMO_FILE, {})
+    return d if isinstance(d, dict) else {}
+
+
+def _memo_me():
+    import smart
+    return str(smart._char_key() or "char")
+
+
+def memo_due(units):
+    """The time to look again when EVERY unit in `units` has a saved end still ahead; else None (look now)."""
+    me = _memo_all().get(_memo_me()) or {}
+    ends = [me.get(u) for u in units]
+    if not units or any(not e for e in ends):
+        return None
+    due = min(ends)
+    return due if due > time.time() else None
+
+
+def memo_save(q, units):
+    """Keep each busy troop type's end (+ 10-15 min); a troop type that is idle / done is forgotten."""
+    import random
+    from common import save_json
+    d = _memo_all()
+    me = d.setdefault(_memo_me(), {})
+    for r in (q or {}).get("train") or []:
+        u = r.get("unit")
+        if u not in units:
+            continue
+        end = r.get("end") or (time.time() + r["left"] if r.get("left") else None)
+        if r.get("state") == "busy" and end:
+            if not me.get(u) or me[u] < end:                 # a new batch - its own extra 10-15 min, chosen once
+                me[u] = int(end + random.uniform(600, 900))
+        else:
+            me.pop(u, None)
+    save_json(MEMO_FILE, d)
+
+
+def memo_forget(unit=None):
+    from common import save_json
+    d = _memo_all()
+    me = d.get(_memo_me()) or {}
+    if unit:
+        me.pop(unit, None)
+    else:
+        me.clear()
+    save_json(MEMO_FILE, d)
+
 
 def _open_window(g, sleep, unit):
     """Queue Overview row -> the building -> Train. True when the training window is open."""
@@ -702,6 +759,18 @@ def run(g, sleep, mode="default",
            "siege": (siege_on, num(siege_units, 1000), siege_upgrade, siege_tier)}
     if only:
         cfg = {u: v for u, v in cfg.items() if u in (only if isinstance(only, (list, tuple)) else [only])}
+    try:
+        units = [u for u, v in cfg.items() if v[0] and smart.has_building(smart.UNIT_NEEDS.get(u))]
+    except Exception:
+        units = [u for u, v in cfg.items() if v[0]]
+    NEXT_LOOK[0] = 0.0
+    if not test and not use_speedups and not _ignored.get("force"):
+        due = memo_due(units)
+        if due:                                              # v688: every troop type trains - nothing on the screen
+            NEXT_LOOK[0] = due
+            log(f"  - train: all {len(units)} troop type(s) still training (saved timers) - next look at "
+                f"{time.strftime('%H:%M', time.localtime(due))}")
+            return True
     if not smart._go_city(g, sleep):
         log("  ! train: not in the city view")
         return True
@@ -740,7 +809,12 @@ def run(g, sleep, mode="default",
         log("  - train: the Unit Training rows were not read - next round")
         return "retry"
     state = {r["unit"]: r for r in q["train"] if r.get("unit")}
-    for unit, (on, units, upgrade, tier) in cfg.items():
+    try:
+        memo_save(q, units)                                  # v688: the busy ones are remembered from this read
+    except Exception as e:
+        log(f"    (train timers not saved: {e!r})")
+    started = False
+    for unit, (on, n_units, upgrade, tier) in cfg.items():
         if not on:
             report[unit] = "off"
             continue
@@ -768,7 +842,7 @@ def run(g, sleep, mode="default",
             # v684: a bubble was just tapped above - the troops are in. The row tap that looked for the bubble again
             # only moved the camera ("bubble was not seen", 4 times on 7 Dec) - skipped then.
             _collect_done(g, sleep, unit)
-        res, text = _train_one(g, sleep, unit, mode, tier, units, upgrade, use_res_items)
+        res, text = _train_one(g, sleep, unit, mode, tier, n_units, upgrade, use_res_items)
         smart.recover_screen(g)
         if res == "no_res":
             qm.TRAIN_NORES["at"] = time.time()
@@ -781,6 +855,7 @@ def run(g, sleep, mode="default",
             report[unit] = "; ".join(notes + ["not started: " + text])
             continue
         qm.TRAIN_NORES["until"] = 0
+        started = True
         notes.append(text)
         if use_speedups:
             sp = _speed_unit(g, sleep, unit, universal_speedups)
@@ -797,6 +872,18 @@ def run(g, sleep, mode="default",
         qm.reset_timers()
     except Exception:
         pass
+    if started:                                              # v688: one read of the new batches' times, kept until
+        try:                                                 # they end (instead of a read every round)
+            smart.recover_screen(g)
+            q2 = qm.scan(g, sleep, force=True, sections=("train",))
+            memo_save(q2, units)
+            qm.close_panel(g, sleep)
+            due = memo_due(units)
+            if due:
+                NEXT_LOOK[0] = due
+                log(f"  train: timers saved - next look at {time.strftime('%H:%M', time.localtime(due))} (+10-15 min)")
+        except Exception as e:
+            log(f"    (train timers not read: {e!r})")
     LAST_RUN.clear(); LAST_RUN.update(report)
     log("  train: " + " | ".join(f"{u}: {t}" for u, t in report.items()))
     if SPEED_USED:
