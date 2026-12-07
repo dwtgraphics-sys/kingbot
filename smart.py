@@ -101,6 +101,9 @@ def _alliance_help_clicks(g, sleep, limit):
     return pressed
 
 
+ALLY_WIN_AT = [0.0]
+
+
 def alliance_help(g, sleep, max_helps=6):
     """v186: press the alliance Help (handshake) button.
 
@@ -125,6 +128,13 @@ def alliance_help(g, sleep, max_helps=6):
         log(f"  alliance_help: helped {pressed} request(s)")
         return True
 
+    import time as _t
+    if _t.time() - ALLY_WIN_AT[0] < 3600:
+        # v689 (owner, 7 Dec): the alliance window was opened (O, then its X) in every round to find no request -
+        # the help bubble on the screen is what shows a request. The window is looked into once an hour at most.
+        log("  - alliance_help: no help bubble on the screen - the alliance window is checked once an hour")
+        return True
+    ALLY_WIN_AT[0] = _t.time()
     log("  alliance_help: nothing on the city screen - opening the alliance window")
     press_key("o"); sleep(3)
     pressed = _alliance_help_clicks(g, sleep, max_helps)
@@ -2511,6 +2521,11 @@ def read_city_hall(g, sleep):
         # kingdom's history page, which BACK does not close: ten minutes lost per round (7 Dec).
         if time.time() - float(_bpos("city_hall_fail2") or 0) < 6 * 3600:
             ch_from_survey()
+            return True
+        # v689 (Crownss, 7 Dec 19:43-19:49): after the 6 hours the whole city grid was tapped again for 6 minutes
+        # (dozens of taps on buildings) although the survey already knows the level. Known level -> no search.
+        if not _bpos("city_hall") and ch_from_survey():
+            log("  - read_city_hall: the level comes from the city survey - the city is not searched")
             return True
     except Exception:
         pass
@@ -10472,6 +10487,9 @@ def marches_auto(g, sleep):
         return False
 
 
+MARCH_GUARD_READ = {}
+
+
 def read_marches(g, sleep):
     """Map view: every army card in the right column -> status icon, commander portrait, then click it:
     a resource tile popup gives the tile, coordinates and gathering quantity; an army on the move/standing gives
@@ -10482,6 +10500,19 @@ def read_marches(g, sleep):
         _cb.CITY["deployed_marches_summary"] = {"active": 0, "total": march_total(_cb.CITY.get("marches_max")), "locked": True}
         return True
     import cv2, base64, re, control, numpy as np, time as _t
+    try:
+        # v689 (owner, 7 Dec: "many taps when it goes out of the city"): under the Conduct guard no army is sent, so with
+        # 0 armies out at the last read nothing can have changed - the map trip (Space, troops button, cards) every
+        # 15 min is only taps. It is read again after 2 hours, or at once when the guard ends.
+        summ = control.CITY.get("deployed_marches_summary") or {}
+        last = MARCH_GUARD_READ.get(_char_key(), 0)
+        if conduct_field_held() and summ.get("active") == 0 and _t.time() - last < 2 * 3600:
+            log("  - read_marches: no army out and the Conduct guard keeps them home - map not opened "
+                f"(next look after {_t.strftime('%H:%M', _t.localtime(last + 2 * 3600))})")
+            return True
+        MARCH_GUARD_READ[_char_key()] = _t.time()
+    except Exception:
+        pass
     recover_screen(g); sleep(1)
     if _queue_cards(g):
         _barb_close(g, sleep)

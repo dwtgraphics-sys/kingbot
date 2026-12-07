@@ -3310,7 +3310,7 @@ def main():
                     mins = min(mins, max(1.0, (rt - time.time()) / 60 + 0.2))
             nxt = datetime.datetime.now().astimezone() + datetime.timedelta(minutes=mins)
             log(f"Round finished. Next round at {nxt:%H:%M}.")
-            if mins >= 3 and settings.get("park_on_map", True):   # v685 (owner): wait on the zoomed-out map
+            if mins >= 10 and settings.get("park_on_map", True):   # v685 (owner): wait on the zoomed-out map (v689: only for a wait of 10+ min - short waits went out and back every few minutes)
                 try:
                     if find_window():
                         smart.park_view(Game(), sleep)

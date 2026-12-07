@@ -141,6 +141,12 @@ def reset_timers():
     TIMERS.clear()
     PENDING.clear()
     LAST["qm"] = None
+    LAST["quiet"] = False                                    # v689: the new character's panel is read once
+
+
+def _timer_ended():
+    now = time.time()
+    return any(e and e <= now for e in TIMERS.values())
 
 
 # ------------------------------------------------------------------ reading
@@ -658,6 +664,13 @@ def scan(g, sleep, publish=True, force=False, sections=("train",)):
     """Read the whole panel (expanding folded sections, scrolling to the end). -> qm dict or None.
     v352: while every training / research / building timer read before is still running, the panel is not
     read again - the saved timers count down on the dashboard; it is read when the first one ends."""
+    if not force and LAST.get("qm") and LAST.get("quiet") and not _timer_ended():
+        # v689 (owner, 7 Dec): the panel is read once per character; after a read with nothing to do it is read again
+        # only when a saved timer ends (or on the next character switch) - it was read every round, 3-4 times an hour
+        qm = refresh_from_timers(LAST["qm"])
+        qm["cached"] = True
+        log("  queue_manager: read once for this character - kept until a timer ends or the character changes")
+        return qm
     due = None if force else next_due(LAST["qm"], sections)
     if due:
         qm = refresh_from_timers(LAST["qm"])
@@ -997,6 +1010,7 @@ def run(g, sleep, train=True, heal=True, build=True, research=True, donate=True,
                 break
             did.append("scout " + r["name"][-1:])
     log("  queue_manager: " + (", ".join(did) if did else "nothing to do - every queue is busy or switched off"))
+    LAST["quiet"] = not did                                  # v689: nothing to do -> no new read until a timer ends
     if did:
         try:
             scan(g, sleep)                       # fresh timers for the dashboard
