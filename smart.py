@@ -4641,6 +4641,48 @@ def events(g, sleep, max_tabs=8, max_claims=40):
         except Exception:
             return "?"
 
+    def _glow_cards(img, r):
+        """Daily login cards with the bright yellow 'take me' frame (Claim Commanders: one card per login day) ->
+        their centres left to right. Two lit cards side by side read as one frame and are split by the card step."""
+        hh, ww = img.shape[:2]
+        ww_, wh_ = (r[2] - r[0]) * ww, (r[3] - r[1]) * hh
+        m = cv2.inRange(cv2.cvtColor(img, cv2.COLOR_BGR2HSV), (22, 120, 220), (36, 255, 255))
+        m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+        n_, _l, st, _c = cv2.connectedComponentsWithStats(m)
+        out = []
+        for k in range(1, n_):
+            x, y, bw, bh, ar = st[k]
+            cx, cy = (x + bw / 2) / ww, (y + bh / 2) / hh
+            if not (_at(r, 0.31, 0)[0] < cx < r[2] and _at(r, 0, 0.42)[1] < cy < r[3]):
+                continue
+            if bh < 0.25 * wh_ or bh > 0.60 * wh_ or bw < 0.09 * ww_ or ar > 0.5 * bw * bh:
+                continue
+            parts = max(1, int(round(bw / (0.148 * ww_))))
+            out += [((x + (i + 0.5) * bw / parts) / ww, cy) for i in range(parts)]
+        return sorted(out)
+
+    def _cards(r):
+        """A daily login page ('log in daily to claim'): each lit card is tapped once. -> cards taken."""
+        page = g.screenshot()
+        try:
+            txt = " ".join(_ocr_lines(_crop(page, r, 0.0, 0.0, 1.0, 1.0), "events_page.png", scale=2)).lower()
+        except Exception:
+            txt = ""
+        if not ("claim" in txt and ("daily" in txt or "login" in txt or "log in" in txt)):
+            return 0
+        took = 0
+        for _ in range(4):
+            page = g.screenshot()
+            cs = _glow_cards(page, r)
+            if not cs:
+                break
+            g.click_rel(*cs[0]); sleep(2.5)
+            g.click_rel(*_at(r, 0.62, 0.12)); sleep(1.2)         # the title: closes the reward card, opens nothing
+            if _same(_crop(page, r, 0.31, 0.30, 0.99, 0.97), _crop(g.screenshot(), r, 0.31, 0.30, 0.99, 0.97)):
+                break
+            took += 1
+        return took
+
     claimed, opened, quiet, shots = 0, 0, [], 0
     r = _win(g.screenshot())
     for _roll in range(9):                                       # the tab list, one screen of it at a time
@@ -4687,6 +4729,8 @@ def events(g, sleep, max_tabs=8, max_claims=40):
                 _drag(g, *_at(r, 0.55, 0.86), *_at(r, 0.55, 0.50), 0.7); sleep(1.5)
                 if _same(before, _crop(g.screenshot(), r, 0.31, 0.30, 0.99, 0.97)):
                     break                                        # the end of the list (or a page without a list)
+            if not got:
+                got = _cards(r)                                  # v672: a daily login page has cards, not buttons
             claimed += got
             if got:
                 log(f"  events: '{name}' - {got} reward(s) claimed")
