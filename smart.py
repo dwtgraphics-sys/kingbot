@@ -4683,7 +4683,7 @@ def events(g, sleep, max_tabs=8, max_claims=40):
             took += 1
         return took
 
-    claimed, opened, quiet, shots = 0, 0, [], 0
+    claimed, opened, quiet, shots, visited = 0, 0, [], 0, set()
     r = _win(g.screenshot())
     for _roll in range(9):                                       # the tab list, one screen of it at a time
         seen = set()
@@ -4698,8 +4698,11 @@ def events(g, sleep, max_tabs=8, max_claims=40):
             dx, dy = dots[0]
             seen.add(round(dy, 2))
             g.click_rel(_at(r, 0.16, 0)[0], min(dy + 0.03, _at(r, 0, 0.95)[1])); sleep(2.5)   # the tab under the dot
+            got, name = 0, _title(g.screenshot(), r)
+            if name != "?" and name in visited:                  # v673: the same tab again after the list was rolled
+                continue
+            visited.add(name)
             opened += 1
-            got, name = 0, None
             for _down in range(4):                               # the reward list, rolled down three times at most
                 stuck = 0
                 for _ in range(int(max_claims)):
