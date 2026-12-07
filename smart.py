@@ -10826,6 +10826,15 @@ def leader_resource_point(g, sleep, kind="granary", x=0, y=0, marker=True, marke
 SMART["leader_resource_point"] = leader_resource_point
 
 
+def leader_members(g, sleep, only_char="", **kw):
+    """v697 (owner): Leader - Members, step 1: read the Members page and applications (nothing is pressed)."""
+    import leader_members as lm
+    return lm.run(g, sleep, only_char=only_char)
+
+
+SMART["leader_members"] = leader_members
+
+
 def marker_probe(g, sleep, **kw):
     import resource_point
     return resource_point.marker_probe(g, sleep, **kw)
