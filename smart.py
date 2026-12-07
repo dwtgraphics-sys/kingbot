@@ -2497,6 +2497,15 @@ def _locks_opened(out):
 def read_city_hall(g, sleep):
     """v343 (owner): read the City Hall level - tap the City Hall (found by its name plate) and read 'Lv. N'."""
     import control as _c
+    try:
+        # v664: a City Hall that was not found is not looked for again for 6 hours. The grid scan already waited,
+        # but the dozen candidate spots were tapped at the start of EVERY round - on Crownss one of them opens the
+        # kingdom's history page, which BACK does not close: ten minutes lost per round (7 Dec).
+        if time.time() - float(_bpos("city_hall_fail2") or 0) < 6 * 3600:
+            ch_from_survey()
+            return True
+    except Exception:
+        pass
     _city_reset(g, sleep)
     spot = find_building(g, sleep, "city_hall")
     if not spot:
