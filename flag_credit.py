@@ -205,7 +205,7 @@ def _recall(g, sleep):
     if not out:
         # v678 (W85, 7 Dec): one army out is shown as a single portrait under the '1/4' counter at the top right,
         # not as the card column - no icon was found and nothing was called home.
-        out = [(0.915, 0.105)]
+        out = [(0.970, 0.152)]
     n = 0
     for px, py in reversed(out):
         g.click_rel(px, py); sleep(2.2)
