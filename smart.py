@@ -6843,6 +6843,8 @@ def tavern_legendary(g, sleep):
     pressed (blue button). The orange OPEN / OPEN 10 / OPEN ALL buttons spend keys - never pressed."""
     from common import close_gem_dialogs, BASE
     import cv2
+    if time.time() < LEGEND_NEXT.get(_char_key(), 0):
+        return "retry"
     if ensure_screen(g, sleep, "city", tries=2) != "city":
         log("  ! tavern_legendary: the city is not showing - try later")
         return "retry"
@@ -6856,7 +6858,9 @@ def tavern_legendary(g, sleep):
     except Exception:
         pass
     send_debug_frame("legendary_page", img, gap=0)
-    btn = _blue_buttons(img, 0.70, 0.93)                     # blue = free; orange = keys (never)
+    # v668 (owner, 7 Dec): on the 946x710 window the free OPEN stands at y 0.67 - above the old search band
+    # (0.70-0.93), so W85's free legendary chest was never opened and the day was marked done.
+    btn = _blue_buttons(img, 0.60, 0.93)                     # blue = free; orange = keys (never)
     if btn:
         g.click_rel(*btn[0]); sleep(4)
         if close_gem_dialogs(g):
@@ -6874,10 +6878,17 @@ def tavern_legendary(g, sleep):
             log("  tavern_legendary: free legendary chest opened")
             stat("tavern", 1)
     else:
-        log("  - tavern_legendary: no free legendary chest now (keys are never used)")
+        log("  - tavern_legendary: no free legendary chest now (keys are never used) - looking again in 3 hours")
+        LEGEND_NEXT[_char_key()] = time.time() + 3 * 3600    # v668: not 'done for today' - the free one may come later
+        g.click_rel(0.021, 0.025); sleep(2)
+        recover_screen(g)
+        return "retry"
     g.click_rel(0.021, 0.025); sleep(2)                      # back
     recover_screen(g)
     return True
+
+
+LEGEND_NEXT = {}
 
 
 SMART["tavern"] = tavern
