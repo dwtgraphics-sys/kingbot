@@ -1635,7 +1635,9 @@ def _do_action(g, req):
         elif do == "read_marches":
             smart.read_marches(g, sleep)
         elif do == "read_characters":
-            smart.read_characters(g, sleep)
+            import control
+            if smart.read_characters(g, sleep) is False or not control.CITY.get("characters"):   # v707: say it, not "done"
+                return "failed: the characters page was not read"
         elif do == "feedback":
             kinds = {"problem": "مشكلة", "idea": "اقتراح", "complaint": "شكوى", "other": "رسالة"}
             smart.notify("info", f"{kinds.get(req.get('kind'), 'رسالة')} من لوحة التحكم: {str(req.get('text', ''))[:1500]}")

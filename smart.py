@@ -9557,7 +9557,19 @@ def switch_character(g, sleep, name="", kingdom=""):
     return "switched"
 
 
-SMART["read_characters"] = read_characters
+def read_characters_auto(g, sleep):
+    """v707 (owner, 8 Dec): no automatic reading of the characters page every 12 h. The scheduled activity only
+    reads when no list is known yet (new server / after a purge); otherwise the dashboard's «قراءة الشخصيات» button
+    reads it on request, and every character switch still confirms the list."""
+    import control
+    if control.CITY.get("characters"):
+        log("  - read_characters: the list is known - read only on request from the dashboard")
+        return True
+    log("  read_characters: no character list yet - reading it once")
+    return read_characters(g, sleep)
+
+
+SMART["read_characters"] = read_characters_auto
 SMART["switch_character"] = switch_character
 
 
