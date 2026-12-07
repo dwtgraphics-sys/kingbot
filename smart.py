@@ -4691,7 +4691,8 @@ def events(g, sleep, max_tabs=8, max_claims=40):
             img = g.screenshot()
             if _roll == 0 and _tab == 0:
                 cv2.imwrite(os.path.join(BASE, "claude_out", "events_hub.png"), img)
-            (lx1, ly1), (lx2, ly2) = _at(r, 0.0, 0.03), _at(r, 0.33, 0.97)
+            (lx1, ly1), (lx2, ly2) = _at(r, 0.17, 0.03), _at(r, 0.33, 0.97)   # v679: a tab's dot sits at its right
+            # corner; the red top of the calendar icon (left) was taken for one and the calendar page gone through
             dots = [d for d in _red_badges(img, lx1, lx2, ly1, ly2) if round(d[1], 2) not in seen]
             if not dots:
                 break
