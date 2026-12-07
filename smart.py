@@ -6197,7 +6197,9 @@ def _cmd_read_right(g, img):
     """Name (roster name) and level from the right side of the commander page, or (None, 0)."""
     import re as _re, roster
     h, w = img.shape[:2]
-    boxes = _ocr_boxes(img[int(0.06 * h):int(0.42 * h), int(0.62 * w):int(0.98 * w)], "cmdright.png", 1.5)
+    # v690: the real page (cmd_page.jpg, 946x710): 'Level 30/30' stands at y 0.42 - just below the old box (0.06-0.42),
+    # so every commander had a name but no level and was dropped (7 Dec, 0 commanders in every read)
+    boxes = _ocr_boxes(img[int(0.06 * h):int(0.50 * h), int(0.62 * w):int(0.98 * w)], "cmdright.png", 1.5)
     name, lvl = None, 0
     for b in sorted(boxes, key=lambda b: -(b[3] - b[1])):          # biggest text first (the name)
         c = roster.info(b[4])
