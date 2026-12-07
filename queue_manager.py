@@ -1153,8 +1153,10 @@ def menu_buttons(g, img=None):
 
 
 def big_menu_row(img):
-    """v667: a selected building's six-sided buttons when the city camera is close - white-rimmed, 80-190 px wide,
-    two or more in one row in the lower half -> their centres left to right, or None."""
+    """v667/v670: a selected building's six-sided buttons when the city camera is close - white-rimmed, 80-190 px
+    wide, two or more side by side at even steps in the lower half -> their centres left to right, or None.
+    The row counts only when one of its buttons is the green Upgrade: the menu of a road or a decoration
+    (Info / Move / Store) has none and is never pressed."""
     import cv2
     h, w = img.shape[:2]
     k = w / 941.0
@@ -1165,18 +1167,27 @@ def big_menu_row(img):
     for i in range(1, n):
         x, y, bw, bh, ar = st[i]
         if 78 * k <= bw <= 190 * k and 60 * k <= bh <= 190 * k and 0.19 < (x + bw / 2) / w < 0.88 and (y + bh / 2) / h > 0.52:
-            c.append((x, y, bw, bh))
+            c.append((int(x), int(y), int(bw), int(bh)))
     best = []
     for a in c:
-        row = [b for b in c if abs((b[1] + b[3]) - (a[1] + a[3])) < 0.05 * h and 0.74 < b[2] / a[2] < 1.36]
+        row = sorted(b for b in c if abs((b[1] + b[3]) - (a[1] + a[3])) < 0.05 * h and 0.74 < b[2] / a[2] < 1.36)
+        while len(row) >= 2:                         # neighbours stand 1.0 - 1.7 button widths apart
+            gaps = [(row[i + 1][0] + row[i + 1][2] / 2) - (row[i][0] + row[i][2] / 2) for i in range(len(row) - 1)]
+            bad = next((i for i, d in enumerate(gaps) if not 1.0 * a[2] <= d <= 1.7 * a[2]), None)
+            if bad is None:
+                break
+            row = row[:bad + 1] if bad + 1 >= len(row) - bad - 1 else row[bad + 1:]
         if len(row) > len(best):
             best = row
     if len(best) < 2:
         return None
-    best.sort()
-    bots = sorted(b[1] + b[3] for b in best)         # a bubble above a button makes its box taller: the buttons
-    side = sorted(b[2] for b in best)[len(best) // 2]   # share their lower edge (also when the screen cuts them)
-    cy = min((bots[len(bots) // 2] - side / 2) / h, 0.975)
+    side = sorted(b[2] for b in best)[len(best) // 2]   # a bubble above a button makes its box taller: the buttons
+    bots = sorted(b[1] + b[3] for b in best)            # share their lower edge (also when the screen cuts them)
+    bot = bots[len(bots) // 2]
+    green = cv2.inRange(hsv, (48, 100, 100), (75, 255, 255))
+    if not any(green[b[1]:b[1] + b[3], b[0]:b[0] + b[2]].mean() / 255 > 0.12 for b in best):
+        return None                                  # no green Upgrade in the row: not a building's menu
+    cy = min((bot - side / 2) / h, 0.975)
     return [((b[0] + b[2] / 2) / w, cy) for b in best]
 
 
