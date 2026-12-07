@@ -199,11 +199,18 @@ def _recall(g, sleep):
     if smart._in_city(g) or not smart._on_map(g):
         press_key("space"); sleep(6)
     img = g.screenshot()
+    smart.send_debug_frame("fc_recall0", img, gap=0)
     icons = smart._march_icons(img)
-    out = [y for y, st in icons if st != "return"]
+    out = [(0.965, y - 0.025) for y, st in icons if st != "return"]
+    if not out:
+        # v678 (W85, 7 Dec): one army out is shown as a single portrait under the '1/4' counter at the top right,
+        # not as the card column - no icon was found and nothing was called home.
+        out = [(0.915, 0.105)]
     n = 0
-    for y in reversed(out):
-        g.click_rel(0.965, y - 0.025); sleep(1.8)
+    for px, py in reversed(out):
+        g.click_rel(px, py); sleep(2.2)
+        if n == 0:
+            smart.send_debug_frame("fc_recall1", g.screenshot(), gap=0)
         hit = smart.find_icon(g, "btn_army_return", 0.6, 1.6, 11, 0.75)
         if hit:
             g.click_rel(hit[0], hit[1]); sleep(1.5)
@@ -211,7 +218,7 @@ def _recall(g, sleep):
     return n
 
 
-def run(g, sleep, x=0, y=0, units=1, credit_limit=20000, only_char="", probe=False, force=False, **_):
+def run(g, sleep, x=0, y=0, units=1, credit_limit=20000, only_char="", probe=False, force=False, recall=False, **_):
     import resource_point as rp
     import smart
     who = _who()
@@ -222,6 +229,13 @@ def run(g, sleep, x=0, y=0, units=1, credit_limit=20000, only_char="", probe=Fal
     me = st.get(who) or {}
     if me.get("day") != _day() or force:
         me = {"day": _day()}
+    if recall:                                               # v678: 'call the army home now' (test / a missed recall)
+        n = _recall(g, sleep)
+        log(f"  flag_credit: recall asked - {n} army(ies) called home")
+        me["recalled"] = True
+        st[who] = me; save_json(STATE, st)
+        smart.recover_screen(g)
+        return True
     if me.get("recalled"):
         log("  - flag_credit: today's credits are done - next UTC day")
         return True
