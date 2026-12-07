@@ -220,7 +220,7 @@ def ready_order(tasks):
     return [t for _, _, t in first] + [t for _, t in due] + [t for _, t in later]
 
 
-def day_order(tasks, settings):
+def day_order(tasks, settings):                             # v713: not used (owner rule 5 Dec: no random order) - ready_order decides
     """v331 (owner): the activities do not start in the same order every day. A weekly plan - each day of the
     week has its own order, a new plan every week and per character - is written to the dashboard."""
     if not settings.get("vary_order", True):

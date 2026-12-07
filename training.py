@@ -102,7 +102,7 @@ def memo_save(q, units):
         end = r.get("end") or (time.time() + r["left"] if r.get("left") else None)
         if r.get("state") == "busy" and end:
             if not me.get(u) or me[u] < end:                 # a new batch - its own extra 10-15 min, chosen once
-                me[u] = int(end + random.uniform(600, 900))
+                me[u] = int(end + 750)                       # v713: fixed 12.5 min after the end (was a random 10-15)
         else:
             me.pop(u, None)
     save_json(MEMO_FILE, d)

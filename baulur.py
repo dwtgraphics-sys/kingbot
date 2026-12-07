@@ -259,7 +259,7 @@ def zoom_max(g, sleep):
     import pyautogui
     import random
     for attempt in range(4):
-        sx, sy = g.to_screen(0.5 + random.uniform(-0.02, 0.02), 0.5 + random.uniform(-0.02, 0.02))
+        sx, sy = g.to_screen(0.5, 0.5)                       # v713: the map centre, no random spot (owner rule 5 Dec)
         pyautogui.moveTo(sx - 30, sy - 20); sleep(0.2)
         pyautogui.moveTo(sx, sy); sleep(0.3)
         for i in range(22):                                  # always all the way out: the scale must be the same
