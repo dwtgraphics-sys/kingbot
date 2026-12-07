@@ -217,6 +217,13 @@ def ensure_game_running(sleep):
         sleep(5)
         if i in (4, 12, 20) and not find_window():
             press_launcher_start()          # launcher open but game not started: press START
+        if i in (8, 33) and not find_window():
+            try:                            # v676: the desktop's picture for the reader - what the launcher shows
+                import pyautogui, cv2, numpy as np, smart
+                shot = cv2.cvtColor(np.array(pyautogui.screenshot()), cv2.COLOR_RGB2BGR)
+                smart.send_debug_frame("launcher%d" % (1 if i == 8 else 2), shot, gap=0)
+            except Exception as e:
+                log(f"  (launcher picture failed: {e!r})")
         if find_window():
             log("Game window opened. Waiting for the game to load ...")
             try:
