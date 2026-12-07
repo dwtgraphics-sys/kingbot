@@ -2527,7 +2527,10 @@ def one_round(settings):
     health_link.tick()                                       # v617: 24 h without a reading -> SAFE_MODE
     try:                                                     # v650 (owner): wounded waiting -> heal now
         if time.time() - HEAL_SEEN[0] > 900:
+            smart.recover_screen(g)                          # the cross shows only with no window over the top bar
             _wi = smart.wounded_icon(g.screenshot())
+            if not _wi:
+                log("  heal check: no wounded cross next to VIP")
             if _wi:
                 HEAL_SEEN[0] = time.time()
                 log(f"Wounded troops in the hospital (the cross next to VIP at {_wi[0]:.3f},{_wi[1]:.3f}) - healing now")
