@@ -74,6 +74,8 @@ def _open_window(g, sleep, unit):
                 return True
             log(f"    train: {unit}: the training window did not open (title '{qm.window_title(g)[:40]}')"
                 + (" - trying again" if attempt < 2 else ""))
+            if attempt == 0:
+                smart.send_debug_frame("train_noopen", g.screenshot(), gap=600)   # v662: the screen for the reader
         smart.recover_screen(g)
     _shot(g, f"train_noopen_{unit}.png")
     return False
