@@ -898,6 +898,14 @@ def recover_screen(g=None, tries=4):
                         g._click_absolute(((en[0] + en[2]) / 2) / W, ((en[1] + en[3]) / 2) / H)
                         time.sleep(4)
                         done = True
+                    elif next((b for b, t in tl if "history of kingdom" in t), None):
+                        # v675 (Crownss, 7 Dec): the kingdom's history scroll - its X is not the usual one and BACK
+                        # does nothing; it stayed open for minutes in every round. Its X stands on the title's line.
+                        hb = next(b for b, t in tl if "history of kingdom" in t)
+                        log("  ! the kingdom's history page was open (BACK does nothing) - pressing its X")
+                        g._click_absolute(min(0.95, 0.5 + 0.333 * H / W), ((hb[1] + hb[3]) / 2) / H)
+                        time.sleep(2.5)
+                        done = True
                     elif next((b for b, t in tl if t.replace(" ", "") in ("gotit!", "gotit")), None):
                         gi = next(b for b, t in tl if t.replace(" ", "") in ("gotit!", "gotit"))   # v546: an event's intro
                         log("  ! an event's intro page was open (GOT IT!) - pressing GOT IT")      # card inside the Events hub
