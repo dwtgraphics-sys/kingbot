@@ -1152,6 +1152,21 @@ def menu_buttons(g, img=None):
     return sorted(out)
 
 
+def camera_too_close(img):
+    """v665: a selected building's six-sided buttons at about twice their size, low on the screen (two or more
+    in one row) - the city camera stands too close for the fixed button places."""
+    import cv2
+    h, w = img.shape[:2]
+    k = w / 941.0
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (0, 0, 200), (180, 60, 255))
+    n, _lab, st, ce = cv2.connectedComponentsWithStats(m)
+    ys = [ce[i][1] / h for i in range(1, n)
+          if 95 * k <= st[i][2] <= 190 * k and 55 * k <= st[i][3] <= 140 * k and ce[i][1] / h > 0.72
+          and 0.18 < ce[i][0] / w < 0.85]
+    return any(sum(1 for b_ in ys if abs(a_ - b_) < 0.04) >= 2 for a_ in ys)
+
+
 def press_row_action(g, sleep, section, match=None, words=None):
     """Queue Overview row -> the building -> its glowing action button. True when a window opened."""
     if not tap_row(g, sleep, section, words=words, match=match):
@@ -1160,35 +1175,31 @@ def press_row_action(g, sleep, section, match=None, words=None):
     for _w in range(4):                      # v246: wait for the slow camera; the glowing button appears when it stops
         sleep(1.5)
         img = g.screenshot()
+        if _w == 1 and camera_too_close(img):
+            # v665 (Crownss, 7 Dec): the city camera was very close - the building's buttons were twice their size
+            # and half below the screen; a resource bubble was taken for a button and no training window opened
+            # in any building. The wheel moves the camera back, step by step, until the buttons are small again.
+            try:
+                import pyautogui, smart
+                for z in range(8):
+                    pyautogui.moveTo(*g.to_screen(0.60, 0.42))
+                    pyautogui.scroll(-2 * 120); sleep(1.8)
+                    img = g.screenshot()
+                    if not camera_too_close(img):
+                        log(f"    queue_manager: the city camera was too close - moved back {z + 1} step(s)")
+                        break
+                if not menu_buttons(g, img) and not glowing_button(g, img):   # the menu went away: tap the row again
+                    if tap_row(g, sleep, section, words=words, match=match):
+                        sleep(3)
+                        img = g.screenshot()
+                smart.send_debug_frame("qm_zoom", img, gap=600)
+            except Exception as e:
+                log(f"    queue_manager: camera step failed ({e!r})")
         spot = glowing_button(g, img)
         if spot:
             break
     if not spot:                             # v444: no glowing ring (HJDF: Info / Upgrade / Train, none lit) - the old
         btns = menu_buttons(g, img)          # fixed spot fell BETWEEN two buttons. The action is the right-most one.
-        if not btns:
-            # v663 (Crownss, 7 Dec): the city camera was very close - the building's buttons were twice their size
-            # and half below the screen, nothing was found and no training window opened in any building. The
-            # wheel moves the camera back, step by step, until the buttons have their usual size.
-            try:
-                import pyautogui, smart
-                for z in range(6):
-                    pyautogui.moveTo(*g.to_screen(0.60, 0.42))
-                    pyautogui.scroll(-2 * 120); sleep(1.8)
-                    img = g.screenshot()
-                    btns = menu_buttons(g, img)
-                    if btns:
-                        log(f"    queue_manager: the city camera was too close - moved back {z + 1} step(s), "
-                            f"{len(btns)} menu button(s) seen")
-                        break
-                if not btns:                 # the building lost its menu on the way: the row is tapped again
-                    if tap_row(g, sleep, section, words=words, match=match):
-                        sleep(3)
-                        img = g.screenshot()
-                        btns = menu_buttons(g, img)
-                smart.send_debug_frame("qm_zoom", img, gap=1800)
-                spot = glowing_button(g, img) if btns else None
-            except Exception as e:
-                log(f"    queue_manager: camera step failed ({e!r})")
         if btns:
             spot = btns[-1]
             log(f"    queue_manager: no glowing button - pressing the right-most of {len(btns)} menu button(s)")
