@@ -2426,6 +2426,14 @@ CH_LOCK_NAMES = {"academy": "البحث العلمي (الأكاديمية)", "b
 def ch_locks():
     """v343: what the dashboard locks for the current City Hall level - {routine: building} + units."""
     import control as _c
+    try:                                                     # v669: a level below what this city can have is dropped
+        fl, why = _ch_floor()
+        cur = int(_c.CITY.get("city_hall_level") or 0)
+        if cur and cur < fl:
+            log(f"  ! City Hall level {cur} is not believed - at least level {fl} ({why}); the locks of level {cur} are lifted")
+            _c.CITY["city_hall_level"] = None
+    except Exception:
+        pass
     lv = city_hall_level()
     out = {"level": lv, "routines": {}, "units": []}
     if lv:
@@ -2534,9 +2542,55 @@ def read_city_hall(g, sleep):
     return True
 
 
+def _ch_floor():
+    """v669: the lowest City Hall level this character can have -> (level, why). Its highest level ever read (a City
+    Hall never goes down), the level its armies need (2 from 5, 3 from 11, 4 from 17, 5 from 22) and the level that
+    puts gold / stone in the resource bar (the bar shows them only once the Goldmine / Quarry can be built)."""
+    import control as _c
+    fl, why = 0, ""
+    try:
+        m = int((_brain_load("ch_levels.json").get(_char_key()) or {}).get("max") or 0)
+        if m > fl:
+            fl, why = m, f"it was read as {m} before"
+    except Exception:
+        pass
+    try:
+        n = max(len(_c.CITY.get("marches") or []), len(_c.CITY.get("deployed_marches") or []))
+        need = {2: 5, 3: 11, 4: 17}.get(n, 22 if n >= 5 else 0)
+        if need > fl:
+            fl, why = need, f"{n} armies are out"
+    except Exception:
+        pass
+    try:
+        sf, gf = unlock_levels()
+        r = _c.RESOURCES or {}
+        for k, lvl in (("gold", gf), ("stone", sf)):
+            if int(r.get(k) or 0) > 0 and int(lvl or 0) > fl:
+                fl, why = int(lvl), f"the city holds {k}"
+    except Exception:
+        pass
+    return fl, why
+
+
 def _ch_set(lv, src=""):
     """The City Hall level is known: publish it and everything that follows from it."""
     import control as _c
+    fl, why = _ch_floor()
+    if lv < fl:
+        # v669 (W85, 7 Dec): a survey spot gave 'City Hall level 2' for a city that holds 82M gold - every lock
+        # followed it (1 march, no stone / gold, legendary chest 'opens at level 8', new-building run).
+        log(f"  ! read_city_hall: level {lv}" + (f" ({src})" if src else "") + f" is not believed - this City Hall is at "
+            f"least level {fl} ({why}); the level stays {_c.CITY.get('city_hall_level') or 'not read'}")
+        if (_c.CITY.get("city_hall_level") or 0) and int(_c.CITY.get("city_hall_level") or 0) < fl:
+            _c.CITY["city_hall_level"] = None
+        return
+    try:
+        d = _brain_load("ch_levels.json")
+        if lv > int((d.get(_char_key()) or {}).get("max") or 0):
+            d[_char_key()] = {"max": lv, "at": time.strftime("%Y-%m-%d %H:%M")}
+            _brain_save("ch_levels.json", d)
+    except Exception:
+        pass
     old = _c.CITY.get("city_hall_level")
     _c.CITY["city_hall_level"] = lv
     _c.CITY["city_hall_read"] = time.strftime("%Y-%m-%d %H:%M")
