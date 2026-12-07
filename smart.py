@@ -2524,8 +2524,10 @@ def read_city_hall(g, sleep):
             return True
         # v689 (Crownss, 7 Dec 19:43-19:49): after the 6 hours the whole city grid was tapped again for 6 minutes
         # (dozens of taps on buildings) although the survey already knows the level. Known level -> no search.
-        if not _bpos("city_hall") and ch_from_survey():
-            log("  - read_city_hall: the level comes from the city survey - the city is not searched")
+        if not _bpos("city_hall") and (ch_from_survey() or city_hall_level()):
+            # v700: a level already known (survey, profile, ch_levels.json) is enough - W85's city was searched
+            # tap by tap for 6 minutes although its level 21 is known
+            log(f"  - read_city_hall: level {city_hall_level()} known, its building not found before - the city is not searched")
             return True
     except Exception:
         pass

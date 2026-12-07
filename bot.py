@@ -2225,6 +2225,11 @@ def city_growth_care(settings):
     every round."""
     if not find_window():
         return
+    try:                                                     # v700: a HALTED character does nothing at all - W85 (halted)
+        if not health_link.allowed("read_city_hall"):        # tapped its whole city grid for 6 minutes (7 Dec 21:24)
+            return
+    except Exception:
+        pass
     g = Game()
     st = load_json(TASK_STATE_FILE, {})
     now = time.time()
