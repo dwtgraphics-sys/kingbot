@@ -215,6 +215,11 @@ def _recall(g, sleep):
         if n == 0:
             smart.send_debug_frame("fc_recall1", g.screenshot(), gap=0)
         hit = smart.find_icon(g, "btn_army_return", 0.6, 1.6, 11, 0.75)
+        if not hit and len(out) == 1 and px > 0.95 and py < 0.17:
+            smart.recover_screen(g)                              # v682 probe: the list button beside the '1/4' counter
+            g.click_rel(0.948, 0.119); sleep(2.2)
+            smart.send_debug_frame("fc_recall2", g.screenshot(), gap=0)
+            hit = smart.find_icon(g, "btn_army_return", 0.6, 1.6, 11, 0.75)
         if hit:
             g.click_rel(hit[0], hit[1]); sleep(1.5)
             n += 1
