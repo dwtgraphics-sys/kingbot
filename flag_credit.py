@@ -196,8 +196,11 @@ def _recall(g, sleep):
     """Every army of this character out on the map goes home (W85 has only this one)."""
     import smart
     from common import press_key
-    if smart._in_city(g) or not smart._on_map(g):
-        press_key("space"); sleep(6)
+    smart.recover_screen(g)
+    if smart.ensure_screen(g, sleep, "map", tries=2) != "map":   # v681: a blind Space went from the map INTO the city
+        log("  ! flag_credit: the map is not showing - recall not tried")
+        return 0
+    sleep(1.5)
     img = g.screenshot()
     smart.send_debug_frame("fc_recall0", img, gap=0)
     icons = smart._march_icons(img)
