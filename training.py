@@ -380,7 +380,12 @@ def _collect_done(g, sleep, unit):
             log(f"    train: {unit}: finished troops collected from the bubble over the building")
         else:
             _shot(g, f"train_nobubble_{unit}.png")
-            log(f"    ! train: {unit} is 'Completed' but its bubble was not seen")
+            # v687 (Crownss, 7 Dec 19:02/19:06): the bubble was not recognised, and the next tap on the building (meant
+            # to select it) took the troops instead - the training window failed once every time. The building in the
+            # centre is tapped here: it collects the troops (or just selects it; recover_screen closes its menu).
+            g.click_rel(0.50, 0.46); sleep(2.0)
+            got = True
+            log(f"    train: {unit}: 'Completed' but no bubble recognised - the building tapped once to take the troops")
     smart.recover_screen(g)
     return got
 

@@ -10534,6 +10534,13 @@ def read_marches(g, sleep):
         # Unoccupied tile opened) and the dashboard showed 5 invented armies (2 "going to attack" under the conduct
         # guard). Nothing is guessed any more.
         n = len(icons0) if icons0 else 0
+        try:                                                 # v687: the Troops reader found no counter and no blue
+            import troops as _tr                             # button either - the column is not there, so the "cards"
+            if _tr.NO_BUTTON[0] and n:                 # are the map's colours (19:13: 2 empty taps every read)
+                log(f"    read_marches: no march counter on the screen - the {n} card look-alike(s) are not tapped")
+                n = 0
+        except Exception:
+            pass
     out = []
     misses = 0
     for k in range(int(n or 0)):

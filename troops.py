@@ -16,6 +16,7 @@ import time as _time
 from common import log
 
 COUNTER = [None, None]          # last X/Y read next to the expand button
+NO_BUTTON = [False]             # v687: the last look found neither the counter nor the blue expand button
 TIMER = re.compile(r"(?:(\d+)\s*d\s*)?(\d{1,2}):(\d{2}):(\d{2})")
 XY = re.compile(r"X\s*[:;.]?\s*(\d{1,4})\D{0,4}Y\s*[:;.]?\s*(\d{1,4})", re.I)
 NUM = re.compile(r"\d{1,3}(?:[,.]\d{3})+|\d+")
@@ -65,6 +66,7 @@ def _expand_button(g, img):
                     log("    troops: counter text not read - expand button found by its colour")
                     return (int(.90 * w) + cents[i][0]) / w, (int(.08 * h) + cents[i][1]) / h
         log("    troops: march counter (X/5) not found")
+        NO_BUTTON[0] = True
         try:                                                  # v686: the picture for the reader (every 3 h at most) -
             smart.send_debug_frame("troops_nocounter", img)   # no army out, or a counter this reader does not know
         except Exception:
@@ -401,6 +403,7 @@ def read_troops(g, sleep, expected=None):
     import smart
     from common import recover_screen
     COUNTER[0] = COUNTER[1] = None
+    NO_BUTTON[0] = False
     img = g.screenshot()
     btn = _expand_button(g, img)
     if not btn:
