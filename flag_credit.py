@@ -151,8 +151,8 @@ def _place_new(g, sleep, x, y, probe):
         bx = _words(g, img)
         builds = [b for b in bx if b[3].strip().startswith("build")]
         fl = next((b for b in bx if "alliance flags" in b[3]), None)
-        if fl:
-            builds = [b for b in builds if b[1] > fl[1]]
+        # only a BUILD under the Alliance Flags row counts (never a fortress BUILD above it)
+        builds = [b for b in builds if fl and b[1] > fl[1]] if fl else []
         if builds:
             break
         smart._drag(g, 0.68, 0.70, 0.68, 0.43, 0.8); sleep(1.8)
