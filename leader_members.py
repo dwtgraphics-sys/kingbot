@@ -60,12 +60,29 @@ def run(g, sleep, only_char="", **_):
     pb = _words(g, page, "lm_members.png")
     text = " | ".join(str(b[4]) for b in pb)
     log("  leader_members: Members page reads: " + text[:400])
+    # 7 Dec (Crownss): rows 'Rank 4 (Officer) 0/12', 'Rank 3 1', 'Rank 2 3', 'Rank 1 51' - the count stands at the
+    # right end of the same row. The leader (R5) is the gold banner above them.
+    H, W = page.shape[:2]
     ranks = {}
-    for m in re.finditer(r"R\s*([1-5])\b[^|]*?(\d+)\s*/\s*(\d+)", text):
-        ranks["R" + m.group(1)] = f"{m.group(2)}/{m.group(3)}"
-    total = re.search(r"(\d{1,3})\s*/\s*(\d{2,3})", text)
+    for b in pb:
+        m = re.search(r"rank\s*([1-4])", str(b[4]), re.I)
+        if not m:
+            continue
+        cy = (b[1] + b[3]) / 2
+        nums = [x for x in pb if abs((x[1] + x[3]) / 2 - cy) < 0.025 * H and x[0] > 0.60 * W
+                and re.fullmatch(r"\d{1,3}(\s*/\s*\d{1,3})?", str(x[4]).strip())]
+        if nums:
+            ranks["R" + m.group(1)] = str(nums[0][4]).replace(" ", "")
+    total = None
+    try:
+        total = sum(int(v.split("/")[0]) for v in ranks.values()) + 1    # + the leader
+    except Exception:
+        pass
     apps = None
-    if _press_word(g, sleep, pb, page, "applications", "application", "applicants", "apply"):
+    # the blue list button at the right end of the leader's banner (a tick on a list) - the applications page
+    btn = (0.5 + 0.252 * (H / W) / (710 / 946), 0.352)
+    g.click_rel(*btn); sleep(2.5)
+    if True:
         ap = g.screenshot()
         smart.send_debug_frame("lm_apps", ap, gap=0)
         at = " | ".join(str(b[4]) for b in _words(g, ap, "lm_apps.png"))
@@ -73,9 +90,9 @@ def run(g, sleep, only_char="", **_):
         apps = at[:600]
     st = load_json(STATE, {}) or {}
     st[who] = {"at": time.strftime("%Y-%m-%d %H:%M"), "ranks": ranks,
-               "total": total.group(0) if total else None, "page": text[:800], "applications": apps}
+               "total": total, "page": text[:800], "applications": apps}
     save_json(STATE, st)
-    log(f"  leader_members: read - members {st[who]['total'] or '?'}, ranks {ranks or '?'}"
+    log(f"  leader_members: read - members {total or '?'} (leader + ranks), ranks {ranks or '?'}"
         + (", applications page read" if apps else ", no applications page found"))
     smart._ally_close(g, sleep)
     return True
