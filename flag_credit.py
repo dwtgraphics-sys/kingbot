@@ -129,18 +129,33 @@ def _place_new(g, sleep, x, y, probe):
     import resource_point as rp
     if not rp._territory(g, sleep):
         return False
-    img = g.screenshot()
-    bx = _words(g, img)
-    row = next((b for b in bx if "alliance flags" in b[3] or b[3].strip() == "flags"), None)
+    row = None
+    for i in range(5):                                       # the Flags row sits under Territory Buildings and
+        img = g.screenshot()                                 # the Resource Center: roll the list down to it
+        bx = _words(g, img)
+        row = next((b for b in bx if "alliance flags" in b[3] or b[3].strip() == "flags"), None)
+        if row:
+            break
+        smart._drag(g, 0.68, 0.70, 0.68, 0.43, 0.8); sleep(1.8)
     if not row:
         _dbg("territory", img)
         log("  ! flag_credit: 'Alliance Flags' not found on the Territory page (frame fc_territory)")
         rp._close(g, sleep)
         return False
-    g.click_rel(0.45, row[1]); sleep(2.5)
-    img = g.screenshot()
-    bx = _words(g, img)
-    builds = [b for b in bx if b[3].strip().startswith("build") and b[1] > row[1]]
+    nxt = next((b for b in bx if b[1] > row[1] + 0.02 and ("resource points" in b[3] or "alliance" in b[3])), None)
+    if nxt and nxt[1] - row[1] < 0.09:                       # closed (the next row sits right under it): open it
+        g.click_rel(0.45, row[1]); sleep(2.5)
+    builds = []
+    for i in range(4):
+        img = g.screenshot()
+        bx = _words(g, img)
+        builds = [b for b in bx if b[3].strip().startswith("build")]
+        fl = next((b for b in bx if "alliance flags" in b[3]), None)
+        if fl:
+            builds = [b for b in builds if b[1] > fl[1]]
+        if builds:
+            break
+        smart._drag(g, 0.68, 0.70, 0.68, 0.43, 0.8); sleep(1.8)
     _dbg("flags", img)
     if not builds:
         log("  ! flag_credit: no BUILD under Alliance Flags (no right, or no flags left) (frame fc_flags)")
