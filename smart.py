@@ -3414,6 +3414,10 @@ def _clean_amount(line, plain=False):
     num, unit = m.group(1), m.group(2)
     if unit and "." not in num and len(num) == 4:
         num = num[:3] + "." + num[3:]                               # '8544M' -> '854.4M' (dot not read)
+    elif unit and "." not in num and len(num) in (2, 3):
+        # v686 (Crownss, 7 Dec): the game always writes one decimal ('3.0M', '461.6K'), so '32M' is 3.2M with its dot
+        # lost - wood flipped 3.2M <-> 32M all day (90+ "OCR slip" lines, the wrong value taken 3 times in a row)
+        num = num[:-1] + "." + num[-1]
     return int(float(num) * {None: 1, "K": 1e3, "M": 1e6, "B": 1e9}[unit])
 
 
@@ -4969,6 +4973,19 @@ def _fort_tab_on(g, P, img=None):
         return True                                          # cannot tell - do not block the rally
 
 
+_BARB_WARN = {}
+
+
+def _t_barb_warn():
+    """v686: True at most once in 6 hours per character (the 'Max Lvl' line missing is a property of the account)."""
+    import time as _t
+    k = _char_key()
+    if _t.time() - _BARB_WARN.get(k, 0) < 6 * 3600:
+        return False
+    _BARB_WARN[k] = _t.time()
+    return True
+
+
 def _barb_search(g, sleep, lo, hi):
     """Open the barbarian search at level <hi>; if nothing comes up (level not unlocked / none near),
     step down one level inside the panel and search again, down to <lo>. Returns (attack_pos, level)."""
@@ -5010,8 +5027,9 @@ def _barb_search(g, sleep, lo, hi):
         m = re.search(r"max\s*l\s*v\s*\w?\.?\s*([0-9SsZzOoIl]{1,2})\b", txt, re.I)   # v527: 'Lvi', 'Z' for 2 ...
         if not m:                                            # v530: '... 5 Barbarians can be attacked' with a broken start
             m = re.search(r"\b(\d{1,2})\s*(?:[A-Za-z]+\s*){0,3}be\s*attac", txt, re.I)
-        if not m:
-            log(f"    barbarians: the 'Max Lvl' line was not read ({txt[:60]!r})")
+        if not m and _t_barb_warn():
+            # v686: Crownss's search panel has no 'Max Lvl' line at all ('Level: 11 SEARCH') - said once in 6 hours
+            log(f"    barbarians: the 'Max Lvl' line was not read ({txt[:60]!r}) - the dashboard levels are used")
         raw = m.group(1).translate(str.maketrans("SsZzOoIl", "55220011")) if m else ""
         if raw.isdigit() and 1 <= int(raw) <= 55:
             mx = int(raw)
@@ -6191,6 +6209,20 @@ def _cmd_read_right(g, img):
     m = _re.search(r"level\s*(\d{1,2})\s*/\s*\d{1,2}", txt, _re.I)
     if m:
         lvl = int(m.group(1))
+    if name and not lvl:
+        # v686 (Crownss, 7 Dec): the name was read but 'Level x/y' is not in the top-right box on this account's
+        # page (7 rounds of 0 commanders) - the whole right half is read once for 'Level 40', 'Lv. 40' or '40/60'
+        try:
+            t2 = " ".join(b[4] for b in _ocr_boxes(img[int(0.06 * h):int(0.95 * h), int(0.45 * w):int(0.99 * w)],
+                                                     "cmdright2.png", 1.3))
+            m2 = (_re.search(r"level\s*[:.]?\s*(\d{1,2})\b", t2, _re.I) or _re.search(r"\blv\.?\s*(\d{1,2})\b", t2, _re.I)
+                  or _re.search(r"\b(\d{1,2})\s*/\s*(?:60|50|40|30)\b", t2))
+            if m2 and 1 <= int(m2.group(1)) <= 60 and "summon" not in t2.lower():   # 'Summon 3/10' = not recruited
+                lvl = int(m2.group(1))
+            else:
+                txt = txt + " || " + t2[:80]
+        except Exception:
+            pass
     if not name or not lvl:
         CMD_DBG.append(txt[:90])
     return name, lvl

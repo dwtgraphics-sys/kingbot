@@ -65,6 +65,10 @@ def _expand_button(g, img):
                     log("    troops: counter text not read - expand button found by its colour")
                     return (int(.90 * w) + cents[i][0]) / w, (int(.08 * h) + cents[i][1]) / h
         log("    troops: march counter (X/5) not found")
+        try:                                                  # v686: the picture for the reader (every 3 h at most) -
+            smart.send_debug_frame("troops_nocounter", img)   # no army out, or a counter this reader does not know
+        except Exception:
+            pass
         return None
     mm = re.search(r"(\d)\s*/\s*(\d)", cnt[4])
     COUNTER[0], COUNTER[1] = int(mm.group(1)), int(mm.group(2))

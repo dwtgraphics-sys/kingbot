@@ -192,6 +192,35 @@ def _place_new(g, sleep, x, y, probe):
     return _send(g, sleep, probe)
 
 
+def _recall_by_list(g, sleep):
+    """v686: open the Troops list and press the Return hex (white hexagon, curved gold arrow, right side of a row)
+    of every army in it. None when the list does not open (the caller then tries the old way)."""
+    import smart
+    import troops
+    img = g.screenshot()
+    btn = troops._expand_button(g, img)
+    if not btn:
+        return None
+    g.click_rel(*btn); sleep(2)
+    img, _top = troops._is_open(g, sleep)
+    if img is None:
+        smart.recover_screen(g)
+        return None
+    smart.send_debug_frame("fc_recall2", img, gap=0)
+    n = 0
+    for _ in range(6):
+        hits = g.find_image("btn_troops_return", 0.80, find_all=True, img=g.screenshot()) or []
+        hits = [h for h in hits if 0.60 < h[0] < 0.85 and 0.25 < h[1] < 0.85]
+        if not hits:
+            break
+        g.click_rel(*hits[0]); sleep(2.0)
+        n += 1
+        log(f"  flag_credit: Return pressed in the Troops list ({n})")
+    smart.send_debug_frame("fc_recall3", g.screenshot(), gap=0)   # what the list shows after (a question? retreating?)
+    smart.recover_screen(g)
+    return n
+
+
 def _recall(g, sleep):
     """Every army of this character out on the map goes home (W85 has only this one)."""
     import smart
@@ -203,6 +232,13 @@ def _recall(g, sleep):
     sleep(1.5)
     img = g.screenshot()
     smart.send_debug_frame("fc_recall0", img, gap=0)
+    try:                                                     # v686: the Troops list (button beside the '1/4' counter)
+        n = _recall_by_list(g, sleep)                        # has a Return hex on every army that can go home -
+        if n is not None:                                    # the flag's card (BUILD) has none (7 Dec, 3 tries)
+            return n
+    except Exception as e:
+        log(f"    (flag_credit: recall from the Troops list failed: {e!r})")
+        smart.recover_screen(g)
     icons = smart._march_icons(img)
     out = [(0.965, y - 0.025) for y, st in icons if st != "return"]
     if not out:

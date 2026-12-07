@@ -211,5 +211,8 @@
  },
  "btn_x_green": {
   "width": 946
+ },
+ "btn_troops_return": {
+  "width": 946
  }
 }
