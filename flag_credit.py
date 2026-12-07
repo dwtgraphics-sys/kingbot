@@ -204,9 +204,15 @@ def _recall_by_list(g, sleep):
     g.click_rel(*btn); sleep(2)
     img, _top = troops._is_open(g, sleep)
     if img is None:
-        smart.recover_screen(g)
-        return None
-    smart.send_debug_frame("fc_recall2", img, gap=0)
+        # v691 (W85, 7 Dec 20:42): the list's title was not read (the text reader gave nothing three times), the
+        # open list was closed again and nothing was called home. The Return picture decides, not the title.
+        img = g.screenshot()
+        smart.send_debug_frame("fc_recall2", img, gap=0)
+        if not (g.find_image("btn_troops_return", 0.80, find_all=True, img=img) or []):
+            smart.recover_screen(g)
+            return None
+    else:
+        smart.send_debug_frame("fc_recall2", img, gap=0)
     n = 0
     for _ in range(6):
         hits = g.find_image("btn_troops_return", 0.80, find_all=True, img=g.screenshot()) or []
