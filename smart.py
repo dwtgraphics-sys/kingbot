@@ -890,7 +890,7 @@ def _gem_sched(run_max_h=4, rest_min_h=1, offset_max_min=15, day_cap_h=18):
         if run >= float(run_max_h) * 3600:
             c["used"] = c.get("used", 0) + run
             c["run_start"] = None
-            c["rest_until"] = now + float(rest_min_h) * 3600 + random.uniform(0, float(offset_max_min)) * 60
+            c["rest_until"] = now + float(rest_min_h) * 3600          # v703: no random offset
             st[key] = c; save_json(GEM_SCHED_FILE, st)
             return False, f"run of {run_max_h} h finished - resting at least {rest_min_h} h"
     if c.get("used", 0) + ((now - c["run_start"]) if c.get("run_start") else 0) >= float(day_cap_h) * 3600:

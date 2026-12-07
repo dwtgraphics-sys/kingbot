@@ -1586,7 +1586,7 @@ def backoff_fail(name, after=3, first=1800, cap=6 * 3600):
         n = int(e.get("n", 0)) + 1
         rest = 0.0
         if n >= after:
-            rest = min(cap, first * 2 ** min(n - after, 10)) * random.uniform(0.85, 1.15)
+            rest = min(cap, first * 2 ** min(n - after, 10))          # v703: no random factor
         d[name] = {"n": n, "until": time.time() + rest if rest else 0}
         save_json(BACKOFF_FILE, d)
         return rest

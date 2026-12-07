@@ -480,8 +480,13 @@ def shield_watch():
         watch_error("auto_shield check failed", e)
 
 
+ARMY_FULL_SEEN = [False]
+
+
 def army_back():
-    """True when an army came back (march counter is no longer 5/5) and a round may start."""
+    """True when an army came back (march counter is no longer 5/5) and a round may start.
+    v703: only after the counter was SEEN full while waiting. With no army out the game hides the counter, so
+    'not full' was true at once and a new round started 2 minutes after the last one (Crownss, 7 Dec: 5 times)."""
     if time.time() - WATCH[0] < 120 or time.time() - LAST_ROUND[0] < 600:
         return False
     WATCH[0] = time.time()
@@ -489,7 +494,14 @@ def army_back():
         if not find_window():
             return False
         g = Game()
-        return not smart._queue_full(g)
+        full = smart._queue_full(g)
+        if full:
+            ARMY_FULL_SEEN[0] = True
+            return False
+        if ARMY_FULL_SEEN[0]:
+            ARMY_FULL_SEEN[0] = False
+            return True
+        return False
     except Exception:
         return False
 
@@ -765,10 +777,8 @@ def human_wait(sec, j):
     game had answered. Now: mostly close to the planned time, more often a little longer than shorter, never
     under 1-j/2, at most 1+3j - and about one wait in 50 has 'a look away' of 0.5-2.5 s on top.
     Only when the smart schedule is on (dashboard), as before; j is its jitter setting."""
-    f = (1 - j / 2) + random.gammavariate(2.5, j / 5)      # from 1-j/2 upward: peak near 0.97, mean 1.0, long tail
-    f = min(f, 1 + 3 * j)
-    extra = random.uniform(0.5, 2.5) if sec >= 1.0 and random.random() < 0.02 else 0.0
-    return sec * f + extra
+    return sec                                               # v703: no random waits (owner's rule, 5 Dec: no human-like
+                                                             # timing; the bot waits exactly what it needs)
 
 
 def sleep(sec):
@@ -936,8 +946,10 @@ def idle(sec, **status):
             return                                           # daily pause starts now
         if status.get("state") == "waiting":
             rally_probe_watch()
-            tavern_watch()
-            help_watch()
+            if not smart.PARKED[0]:                          # v703 (owner, 8 Dec): the tavern watch went back into the
+                tavern_watch()                               # city every 9 min while the bot waited on the zoomed-out
+            help_watch()                                     # map (Space, Space refused x5, 'tavern did not open'); the
+                                                             # tavern is visited in the rounds
         if status.get("state") == "waiting" and army_back():
             raise ArmyBack()
         if local_version() != START_VER[0]:
@@ -1812,7 +1824,7 @@ def _do_action(g, req):
 
 
 def jitter(v, amount=0.004):
-    return v + random.uniform(-amount, amount)
+    return v                                                 # v703: no random click offsets (owner's rule)
 
 
 def run_routine(g, name, steps):
@@ -1835,7 +1847,7 @@ def run_routine(g, name, steps):
             for rx, ry in hits:
                 g.click_rel(rx, ry)
                 sleep(0.6)
-        sleep(s.get("wait", 0) + s.get("after", 1.5) + random.uniform(0, 0.6))
+        sleep(s.get("wait", 0) + s.get("after", 1.5))
     return True
 
 
@@ -2990,13 +3002,13 @@ def smart_schedule_gate(settings):
     if not st.get("session_start"):
         j = cfg["jitter"]
         st["session_start"] = now
-        st["session_len"] = cfg["work_min"] * 60 * (1 + random.uniform(-j, j))
+        st["session_len"] = cfg["work_min"] * 60          # v703: fixed (no jitter)
         st["break_until"] = 0
         log(f"Smart schedule: new work session of about {st['session_len'] / 60:.0f} min "
             f"({st.get('active_sec', 0) / 3600:.1f} / {cfg['limit_h']:g} h today).")
     elif now - st["session_start"] >= st.get("session_len", cfg["work_min"] * 60):
         j = cfg["jitter"]
-        rest = cfg["break_min"] * 60 * (1 + random.uniform(-j, j))
+        rest = cfg["break_min"] * 60                      # v703: fixed (no jitter)
         st["session_start"], st["break_until"] = None, now + rest
         log(f"Smart schedule: taking a break of about {rest / 60:.0f} min.")
         save_json(SS_FILE, st); _ss_publish(cfg, st, "break")
@@ -3323,7 +3335,8 @@ def main():
                     raise
                 except Exception:
                     pass
-            idle(mins * 60 + random.uniform(0, 30), state="waiting",
+            ARMY_FULL_SEEN[0] = False
+            idle(mins * 60, state="waiting",                 # v703: no random seconds (owner's rule, 5 Dec)
                  next_round=nxt.isoformat(timespec="seconds"),
                  last_round=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
         except NewSettings:
