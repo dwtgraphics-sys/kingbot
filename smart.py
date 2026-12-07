@@ -8745,6 +8745,28 @@ def _profile_words_seen(img):
         return False
 
 
+def _view_clear_for_tap(g, sleep, tries=2):
+    """v704 (vps-04, 7 Dec 17:22, switch to ArchLord): the kingdom's history page was still open (X, BACK, X ...)
+    when the governor avatar (0.030, 0.040) was tapped, so the tap fell on that page and the profile 'did not open'
+    (14 times since 1 Dec). The avatar is tapped only on the plain city / map view; otherwise the screen is
+    recovered up to `tries` more times, and if a window still stays open nothing is tapped."""
+    import common as _cm
+    for i in range(tries + 1):
+        try:
+            if _cm.screen_is_clear(g):
+                return True
+        except Exception:
+            return True
+        if i < tries:
+            recover_screen(g); sleep(2)
+    log("  ! profile: a window is still open after recovering - the avatar is not tapped")
+    try:
+        send_debug_frame("profile_blocked", g.screenshot(), gap=1800)
+    except Exception:
+        pass
+    return False
+
+
 def _open_characters(g, sleep):
     """Governor profile -> Settings -> Characters (the Account page). v408: Settings and Characters are found by
     their words - on the new vps-01 account the old fixed point for Settings was the Commanders button, so the
@@ -8753,6 +8775,13 @@ def _open_characters(g, sleep):
     if _queue_cards(g):
         _barb_close(g, sleep)
     for _try in range(2):                                    # v455: the profile must really be open before
+        if not _view_clear_for_tap(g, sleep):                # v704: never tap the avatar spot over an open window
+            try:
+                import brain
+                brain.record("warn", "profile: a window stayed open - the avatar was not tapped", task="open_settings", shot=True)
+            except Exception:
+                pass
+            raise NoProfile("a window stayed open - the avatar was not tapped")
         g.click_rel(0.030, 0.040); sleep(3)                  # anything on it is pressed - on a new character the
         img = g.screenshot()                                 # tutorial guide ("Visit the Academy") swallows the tap
         gear = [p for p in (g.find_image("profile_settings", 0.85, img=img, find_all=True) or []) if p[0] < 0.35 and p[1] > 0.7]

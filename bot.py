@@ -355,11 +355,12 @@ def help_watch():
 
 
 TAVERN_WATCH = [0]
+TAVERN_WATCH_REST = [0.0, 0]      # v704: (rest until, failures in a row) after "the tavern did not open"
 
 
 def tavern_watch():
     """v79: every ~9 minutes while waiting: open the free tavern chests (silver chest has a short cooldown)."""
-    if time.time() - TAVERN_WATCH[0] < 540:
+    if time.time() - TAVERN_WATCH[0] < 540 or time.time() < TAVERN_WATCH_REST[0]:
         return
     TAVERN_WATCH[0] = time.time()
     d = cur_data()
@@ -368,7 +369,16 @@ def tavern_watch():
         return
     try:
         if find_window():
-            smart.tavern(Game(), sleep)
+            r = smart.tavern(Game(), sleep)
+            # v704 (vps-04, 7 Dec 22:08 and 22:17): the round had put the tavern off after "did not open" (next 00:04),
+            # but this watch went back every 9 minutes and failed again. A failure here rests 30, 60, 120 ... min (6 h max).
+            if r == "retry":
+                TAVERN_WATCH_REST[1] += 1
+                rest = min(6 * 3600, 1800 * 2 ** (TAVERN_WATCH_REST[1] - 1))
+                TAVERN_WATCH_REST[0] = time.time() + rest
+                log(f"  tavern watch: the tavern did not open - next look in {rest // 60} min")
+            elif r is True:
+                TAVERN_WATCH_REST[1] = 0
     except Exception as e:
         log(f"! tavern watch failed: {e!r}")
 

@@ -550,9 +550,26 @@ def screen_is_clear(g=None):
     if g.find_image("btn_x", 0.85, img=img) or g.find_image("btn_x2", 0.85, img=img) or profile_panel_open(img) \
             or g.find_image("btn_x_green", 0.85, img=img):
         return False
-    return any(g.find_image(n, t, img=img) for n, t in (("space_on_map", 0.75), ("space_on_city", 0.75),
-                                                          ("city_build_icon", 0.8), ("map_search_icon", 0.8),
-                                                          ("hud_space_city", 0.85), ("hud_space_map", 0.85)))
+    if any(g.find_image(n, t, img=img) for n, t in (("space_on_map", 0.75), ("space_on_city", 0.75),
+                                                      ("city_build_icon", 0.8), ("map_search_icon", 0.8),
+                                                      ("hud_space_city", 0.85), ("hud_space_map", 0.85))):
+        return True
+    # v704 (vps-04, 7 Dec 22:07-22:16): the screen detector (smart.SCREEN_TEMPLATES) takes the HUD Space button at
+    # 0.80 and called the view "map", but this check wanted 0.85 - "map -> city (SPACE)" and then "a panel is open,
+    # Space was not pressed" 4 times in 10 minutes, with nothing open to close. Same 0.80 here, but only on a screen
+    # that is not dimmed (an open window dims the city behind it).
+    return _hud_space_plain(g, img)
+
+
+def _hud_space_plain(g, img):
+    """v704: the HUD Space button at the screen detector's own threshold (0.80) on a screen that is not dimmed."""
+    if not (g.find_image("hud_space_city", 0.80, img=img) or g.find_image("hud_space_map", 0.80, img=img)):
+        return False
+    try:
+        h, w = img.shape[:2]
+        return img[int(.82 * h):int(.97 * h), int(.03 * w):int(.15 * w)].mean() > 70
+    except Exception:
+        return False
 
 
 def _x_mark(img):
@@ -847,7 +864,8 @@ def recover_screen(g=None, tries=4):
             except Exception as e:
                 log(f"    (queue panel check failed: {e!r})")
         if not xb and not back and (g.find_image("hud_space_city", 0.85, img=img) or
-                                    g.find_image("hud_space_map", 0.85, img=img)):
+                                    g.find_image("hud_space_map", 0.85, img=img) or
+                                    _hud_space_plain(g, img)):          # v704: same threshold as the screen detector
             # v336: the small HUD Space button (the screen detector's picture) is visible and nothing has X/BACK -
             # the plain view. The old big Space pictures missed it on W85 and the bot sat in the city for hours
             # ("a panel is open, Space was not pressed" -> no map -> no barbarians).
