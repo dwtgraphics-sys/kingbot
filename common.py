@@ -453,6 +453,7 @@ def cancel_exit_notice(g, img):
     return True
 
 
+CLICKS = [0]
 LEAVE_GARRISON_OK = [False]      # v696: set by flag_credit while it calls its army home
 
 
@@ -1997,6 +1998,7 @@ class Game:
 
     def click_rel(self, rx, ry):
         """Click at a relative point of the game area, using the method that works on this PC."""
+        CLICKS[0] += 1                                        # v705: clicks per activity run (adaptive intervals)
         if close_gem_dialogs(self):
             return False          # a 'spend gems' window was open: closed it, skip this click
         if user32.GetForegroundWindow() != self.hwnd:

@@ -1915,9 +1915,9 @@ def get_game():
 
 TASK_STATE_FILE = os.path.join(BASE, "task_state.json")
 # activities that run on their own timer: a random interval between two numbers (minutes)
-DEFAULT_EVERY = {"city_upgrade": [20, 30], "city_research": [30, 45], "repair_wall": [30, 45], "conduct_watch": [110, 130], "collect_city": [30, 60], "daily_objectives": [480, 480], "alliance_tech": [120, 120], "alliance_gifts": [120, 180],
+DEFAULT_EVERY = {"city_upgrade": [20, 30], "city_research": [30, 45], "repair_wall": [30, 45], "conduct_watch": [110, 130], "collect_city": [60, 180], "daily_objectives": [480, 480], "alliance_tech": [120, 120], "alliance_gifts": [30, 90], "alliance_help": [5, 10], "alliance_center": [120, 180],
                  "tavern": [8, 10], "sunset_canyon": [120, 180], "hunt_guardians": [60, 90], "merchant": [30, 45],
-                 "heal": [30, 45], "research": [30, 45], "build_upgrade": [30, 45], "upgrade_city_hall": [30, 45], "read_mail": [20, 30], "read_profile": [60, 90], "read_characters": [720, 720], "read_marches": [15, 20], "materials": [60, 90], "read_commanders": [10080, 10080], "events": [120, 150]}
+                 "heal": [30, 45], "research": [30, 45], "build_upgrade": [30, 45], "upgrade_city_hall": [30, 45], "read_mail": [3, 10], "read_profile": [60, 90], "read_characters": [720, 720], "read_marches": [15, 20], "materials": [60, 90], "read_commanders": [10080, 10080], "events": [120, 150]}
 DAILY_ONCE = {"vip_chests", "tavern_legendary", "read_commanders"}   # v505 (owner): commanders once a game day per character
 #                # v492: vip_shop has its own weekly rule (vip_shop_rule)     # v67: once per game day (UTC); the day is stored in task_state
 
@@ -1958,6 +1958,43 @@ def daily_key(name):
     except Exception:
         ch = "default"
     return name + "_day" + ("" if ch in ("", "default") else "@" + ch)
+
+
+def adaptive_wait(name, every, state, worked):
+    """v705 (owner, 8 Dec): the next run is chosen INSIDE the owner's range (e.g. alliance help 5-10 min) from what
+    the earlier runs found - not by chance:
+      - the last run had work (it clicked / took a while)  -> the short end: more may be waiting;
+      - it found nothing                                  -> one third of the range longer than the last wait,
+                                                             up to the long end;
+      - no earlier run                                     -> the middle of the range.
+    The previous wait is kept per activity, so the earlier periods carry on into the current one. Two activities
+    are not put on the same minute: a time within 60 s of another activity's next run moves on by one minute
+    (never past the long end)."""
+    lo, hi = float(every[0]), float(every[1]) if len(every) > 1 else float(every[0])
+    if hi <= lo:
+        return lo
+    key = f"{name}_lastwait"
+    last = state.get(key)
+    if worked:
+        w = lo
+    elif last is None:
+        w = (lo + hi) / 2
+    else:
+        w = min(hi, float(last) + (hi - lo) / 3)
+    try:
+        due = time.time() + w * 60
+        others = [float(v) for k, v in state.items() if k != name and isinstance(v, (int, float)) and v > 1e9
+                  and not k.endswith(("_lastwait", "_retries"))]
+        for _ in range(5):
+            if w + 1 <= hi and any(abs(due - o) < 60 for o in others):
+                w += 1
+                due += 60
+            else:
+                break
+    except Exception:
+        pass
+    state[key] = round(w, 1)
+    return w
 
 
 def task_every(t):
@@ -2042,7 +2079,7 @@ def _turn_minutes(slot):
     """GUIDE-16: a turn lasts 'minutes', or a random time between 'minutes' and 'minutes_max' when that is set."""
     lo = float(slot.get("minutes") or 120)
     hi = float(slot.get("minutes_max") or 0)
-    return random.uniform(lo, hi) if hi > lo else lo
+    return (lo + hi) / 2 if hi > lo else lo                # v705: the middle of the owner's range (no chance)
 
 
 COLLECT_ON_SWITCH = ("collect_city", "tavern", "alliance_gifts", "alliance_help", "daily_objectives", "read_mail", "vip_shop", "events", "materials")
@@ -2717,6 +2754,7 @@ def one_round(settings):
                 brain = None
             TASK_NOW[0], TASK_NOW[1] = time.time(), name
             h_t0, ok = time.time(), None
+            CLICKS[0] = 0
             kb_guard.routine(name)
             ctl.write_status(state="working", task=f"{name} {n + 1}/{times}")
             try:
@@ -2815,7 +2853,8 @@ def one_round(settings):
                 state[rk] = n_retry
                 if n_retry >= 3 and n_retry in (3, 5):
                     log(f"  ! {name}: did not work {n_retry} times in a row - waiting longer between tries")
-                wait_min = min(360, 30 * 2 ** (n_retry - 1)) if ok == "retry" else random.uniform(*every)
+                wait_min = min(360, 30 * 2 ** (n_retry - 1)) if ok == "retry" else \
+                    adaptive_wait(name, every, state, worked=(CLICKS[0] >= 4 or time.time() - h_t0 >= 60))
                 if name == "tavern" and ok is True:              # v531: nothing free -> no visit every 10 minutes
                     if smart.TAVERN_LAST.get("until_midnight"):
                         g_ = time.gmtime()
