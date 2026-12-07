@@ -353,3 +353,61 @@ def run(g, sleep, x=0, y=0, units=1, credit_limit=20000, only_char="", probe=Fal
         log(f"  flag_credit: army sent to build the flag at {x},{y} - home after {credit_limit:,} credits")
     smart.recover_screen(g)
     return True
+
+
+def recall_march(g, sleep, index=0, commander=""):
+    """v710 (owner, Phase 1 "Call home"): the dashboard's button on one march card. Opens the Troops list and presses
+    the Return hex of that army only. The row is found by its commander's name read next to the hex; when the name
+    is not read beside any Return hex nothing is pressed (no blind tap). Never gems (the safety pass answers NO)."""
+    import smart
+    import troops
+    import common
+    want = str(commander or "").strip().split(" ")[0].lower()
+    if not want:
+        log("  ! recall_march: no commander name for this army - nothing pressed")
+        return "failed: no commander name"
+    smart.recover_screen(g)
+    if smart.ensure_screen(g, sleep, "map", tries=2) != "map":
+        log("  ! recall_march: the map is not showing - nothing pressed")
+        return "failed: the map did not open"
+    sleep(1.0)
+    btn = troops._expand_button(g, g.screenshot())
+    if not btn:
+        log("  ! recall_march: the Troops list button was not found - nothing pressed")
+        return "failed: the Troops list did not open"
+    g.click_rel(*btn); sleep(2)
+    img = g.screenshot()
+    smart.send_debug_frame("rm_list", img, gap=0)
+    hits = [h for h in (g.find_image("btn_troops_return", 0.80, find_all=True, img=img) or [])
+            if 0.60 < h[0] < 0.85 and 0.25 < h[1] < 0.85]
+    if not hits:
+        smart.recover_screen(g)
+        log("  recall_march: no army in the list can be called home now")
+        return "failed: no Return button in the list (the army may be on its way home already)"
+    h_, w_ = img.shape[:2]
+    try:
+        bx = smart._ocr_boxes(img, "rm_list.png", 1.4)
+    except Exception:
+        bx = []
+    pick = None
+    for hx, hy in sorted((h[0], h[1]) for h in hits):
+        row = " ".join(b[4] for b in bx if abs((b[1] + b[3]) / 2 / h_ - hy) < 0.045 and (b[0] + b[2]) / 2 / w_ < hx).lower()
+        if want and want in row:
+            pick = (hx, hy)
+            break
+    if not pick:
+        smart.recover_screen(g)
+        log(f"  ! recall_march: '{commander}' was not read beside any Return button - nothing pressed")
+        return f"failed: {commander} was not found in the Troops list"
+    common.LEAVE_GARRISON_OK[0] = True
+    g.click_rel(*pick); sleep(1.5)
+    from common import close_gem_dialogs
+    gem = close_gem_dialogs(g)
+    common.LEAVE_GARRISON_OK[0] = False
+    smart.send_debug_frame("rm_after", g.screenshot(), gap=0)
+    smart.recover_screen(g)
+    if gem:
+        log("  ! recall_march: calling the army home asks for gems - answered NO; the army stays")
+        return "failed: the game asked for gems (answered NO)"
+    log(f"  recall_march: army of {commander} called home")
+    return "done"

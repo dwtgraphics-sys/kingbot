@@ -1782,6 +1782,15 @@ def _do_action(g, req):
             sys.exit(RESTART_CODE)
         elif do == "read_profile":
             smart.read_profile(g, sleep)
+        elif do == "recall_march":                               # v710 Phase 1: "Call home" on one march card
+            import flag_credit
+            _r = flag_credit.recall_march(g, sleep, index=req.get("index", 0), commander=str(req.get("commander", ""))[:40])
+            if _r != "done":
+                return _r
+            try:
+                smart.read_marches(g, sleep)                       # the card shows "returning" at once
+            except Exception:
+                pass
         elif do == "read_members":                               # v708: dashboard button - alliance members now
             _r = smart.leader_members(g, sleep)
             if _r is False or _r == "retry":
@@ -2660,6 +2669,13 @@ def one_round(settings):
         every = task_every(t)
         state = load_json(TASK_STATE_FILE, {})
         today = datetime.datetime.utcnow().strftime("%Y-%m-%d")
+        try:                                                 # v710: next times known after a restart too
+            import control as _ctl
+            _v = state.get(name)
+            if isinstance(_v, (int, float)) and _v > time.time() - 3600:
+                _ctl.CITY.setdefault("next_runs", {})[name] = int(_v)
+        except Exception:
+            pass
         # v396: an activity that will not run now needs no look at the screen. The screen was 'recovered' before
         # EVERY entry of the list - also the ones answered with 'not due yet' / 'already done today' (about 600
         # of 1500 on vps-04 in two days, ~5 s and a blind X / BACK search each). Only the red-dot rule needs the
@@ -2884,6 +2900,14 @@ def one_round(settings):
                 state[name] = time.time() + wait_min * 60
                 save_json(TASK_STATE_FILE, state)
                 log(f"  {name}: next time in {wait_min:.0f} minutes")
+                try:                                         # v710 Phase 1: the dashboard shows "next in N min" per activity
+                    import control as _ctl
+                    nr = _ctl.CITY.setdefault("next_runs", {})
+                    nr[name] = int(state[name])
+                    for k in [k for k, v in nr.items() if v < time.time() - 86400]:
+                        nr.pop(k, None)
+                except Exception:
+                    pass
             if not ok:
                 break
             if name in ("gather", "gather_gems", "attack_barbarians", "chain_barbarians", "rally_fort", "join_rally"):
