@@ -645,19 +645,53 @@ def close_panel(g, sleep):
             smart.press_key("esc"); sleep(1.0)
 
 
+def _panel_sig(g):
+    try:
+        import cv2
+        im = g.screenshot()
+        h, w = im.shape[:2]
+        return cv2.resize(cv2.cvtColor(im[int(0.12 * h):int(0.92 * h), 0:int(0.18 * w)], cv2.COLOR_BGR2GRAY), (40, 120))
+    except Exception:
+        return None
+
+
 def _scroll(g, sleep, up=False):
+    """One move of the Queue Overview list. v702 (owner, 8 Dec: 'the list is dragged more than once'): the drag
+    AND the mouse wheel were both done every time (two moves); the wheel now only when the drag moved nothing.
+    -> True when the list moved."""
     import smart
+    before = _panel_sig(g)
     a, b = (0.35, 0.75) if up else (0.75, 0.45)
     smart._drag(g, 0.085, a, 0.085, b, dur=0.9)
-    sleep(0.8)
-    try:                                       # v385: the drag alone did not move the list (3 identical pages,
-        import pyautogui                       # Material Production never read) - the mouse wheel over the panel too
+    sleep(1.0)
+    after = _panel_sig(g)
+    try:
+        import numpy as np
+        if before is not None and after is not None and float(np.abs(before.astype(int) - after.astype(int)).mean()) > 3:
+            return True
+    except Exception:
+        return True
+    try:                                       # v385: the drag alone did not move the list - the wheel
+        import pyautogui
         sx, sy = g.to_screen(0.085, 0.60)
         pyautogui.moveTo(sx, sy)
         pyautogui.scroll((3 if up else -3) * 120)
     except Exception:
         pass
     sleep(1.0)
+    try:
+        import numpy as np
+        again = _panel_sig(g)
+        return bool(after is None or again is None or float(np.abs(after.astype(int) - again.astype(int)).mean()) > 3)
+    except Exception:
+        return True
+
+
+def _to_top(g, sleep):
+    """v702: up until the list stops moving (at most 3) - no moves when it already shows its top."""
+    for _ in range(3):
+        if not _scroll(g, sleep, up=True):
+            break
 
 
 def scan(g, sleep, publish=True, force=False, sections=("train",)):
@@ -688,8 +722,9 @@ def scan(g, sleep, publish=True, force=False, sections=("train",)):
     if img is None:
         log("  ! queue_manager: the Queue Overview did not open")
         return None
-    for _ in range(3):                        # always read from the top (a scrolled panel hides Unit Training)
-        _scroll(g, sleep, up=True)
+    first = ocr_panel(img) if img is not None else []
+    if not any("unit training" in t.lower() for _y, _x, t in first):   # v702: only when the top is not showing
+        _to_top(g, sleep)
     img = g.screenshot()
     h = img.shape[0]
     rows, section, expanded, prev_sig = [], None, set(), None
@@ -721,12 +756,13 @@ def scan(g, sleep, publish=True, force=False, sections=("train",)):
         if sig == prev_sig or any(r["section"] == "scout" and norm(r["name"]).endswith(" c") for r in page_rows):
             break
         prev_sig = sig
-        _scroll(g, sleep)
+        if not _scroll(g, sleep):              # v702: the list did not move - its end; no second read of it
+            break
         img = g.screenshot()
         if not panel_visible(img):
             break
-    for _ in range(3):
-        _scroll(g, sleep, up=True)            # leave the panel at the top for the next reader
+    # v702: the panel is no longer rolled back up after the reading (3 more drags + wheels); the next reader
+    # looks for its top itself.
     try:
         import os
         from common import BASE
@@ -868,8 +904,8 @@ def tap_row(g, sleep, section, words=None, match=None, prefer_idle=False):
             return True
     except Exception:
         pass
-    for _ in range(3):
-        _scroll(g, sleep, up=True)
+    if not any("unit training" in t.lower() for _y, _x, t in ocr_panel(img)):   # v702: up only when not at the top
+        _to_top(g, sleep)
     img = g.screenshot()
     h = img.shape[0]
     cur = None
@@ -903,7 +939,8 @@ def tap_row(g, sleep, section, words=None, match=None, prefer_idle=False):
             log(f"    queue_manager: tapped '{r['name']}' ({section})")
             # the panel stays open; the selected building and its buttons are in the middle of the picture
             return True
-        _scroll(g, sleep)
+        if not _scroll(g, sleep):
+            break
         img = g.screenshot()
         if not panel_visible(img):
             break

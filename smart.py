@@ -2964,12 +2964,12 @@ def find_building(g, sleep, kind, extra=()):
     mem = _bpos(kind)
     if mem:
         spots.append(tuple(mem))
-    if BUILDINGS.get(kind):
-        spots.append(tuple(BUILDINGS[kind]))
+    # v702 (owner, 8 Dec: 'delete the random taps'): no more taps at another character's layout (BUILDINGS) or at
+    # seven guessed places around the middle for the City Hall (one of them opened the kingdom history). Only a
+    # spot this character's own building was verified at, the caller's own spots and the city survey (names read
+    # on this city's own picture) are tapped.
     spots += [tuple(p) for p in extra if p]
     spots += [(b["x"], b["y"]) for b in _survey_spots(kind) if b.get("x") and b.get("y")]      # v517
-    if kind == "city_hall":                                  # v375: city -> map -> city centres the camera on it
-        spots += [(0.50, 0.50), (0.50, 0.43), (0.50, 0.57), (0.43, 0.50), (0.57, 0.50), (0.46, 0.40), (0.54, 0.40)]
     seen = set()
     for (x, y) in spots:
         key = (round(x, 3), round(y, 3))
@@ -4516,9 +4516,31 @@ def daily_objectives(g, sleep):
         except Exception:
             pass
         n += _claim_page(30)
-        # the activity chests 20 / 40 / 60 / 80 / 100 on the bar (a ready one glows; it has no red dot). Each is
-        # tapped: a ready chest pays out at once or shows a card with CLAIM, the others only show what is inside.
+        # the activity chests 20 / 40 / 60 / 80 / 100 on the bar (a ready one glows; it has no red dot).
+        # v702 (owner, 8 Dec: 'no random taps'): all five were tapped in every round - a closed chest only shows
+        # what is inside and its card had to be closed again (10 taps for nothing). Only a glowing chest is tapped.
+        bar = g.screenshot()
+        send_debug_frame("objectives_chests", bar, gap=6 * 3600)
+        glow = []
+        try:
+            hh_, ww_ = bar.shape[:2]
+            hsv_ = cv2.cvtColor(bar, cv2.COLOR_BGR2HSV)
+            for cx in (0.349, 0.438, 0.538, 0.632, 0.724):
+                x0, x1 = int((cx - 0.045) * ww_), int((cx + 0.045) * ww_)
+                y0, y1 = int(0.270 * hh_), int(0.420 * hh_)
+                m_ = cv2.inRange(hsv_[y0:y1, x0:x1], (15, 90, 215), (38, 255, 255))
+                glow.append(round(float(m_.mean()) / 255, 3))
+        except Exception:
+            glow = []
+        if glow:
+            base = sorted(glow)[len(glow) // 2]
+            ready = [i for i, v in enumerate(glow) if v > max(0.06, base * 2.2)]
+        else:
+            ready = []
+        log(f"    daily_objectives: chest glow {glow} -> ready {[(i + 1) * 20 for i in ready] or 'none'}")
         for i, cx in enumerate((0.349, 0.438, 0.538, 0.632, 0.724)):
+            if i not in ready:
+                continue
             g.click_rel(cx, 0.345); sleep(1.8)
             shot = g.screenshot()
             if i == 0:
@@ -4531,8 +4553,8 @@ def daily_objectives(g, sleep):
                 g.click_rel(*gs[-1]); sleep(2.2)
                 chests += 1
             g.click_rel(0.47, 0.215); sleep(1.0)                 # close whatever card is open (window title)
-    log(f"  daily_objectives: {n} reward(s) claimed, the 5 activity chests tapped (a ready chest pays out on the tap"
-        + (f"; {chests} asked for CLAIM" if chests else "") + ")")
+    log(f"  daily_objectives: {n} reward(s) claimed, {len(ready) if 'ready' in dir() else 0} glowing chest(s) tapped"
+        + (f"; {chests} asked for CLAIM" if chests else ""))
     recover_screen(g)
     return True
 
@@ -6783,12 +6805,25 @@ def _city_reset(g, sleep):
 CITY_GRID = [(x / 100, y / 100) for y in range(30, 79, 8) for x in range(20, 90, 9)]
 
 
+SCAN_GRID_ON = [False]
+NOGRID_SAID = {}
+
+
 def _scan_building(g, sleep, kind, probe):
     """Click every spot of a grid over the city until probe(x, y) says the building opened.
     Remembers the spot for this character. At most one scan per 6 hours per building."""
     import time as _t
     # v151: "_fail2" - the previous cooldowns were written by the old, narrower name reader and
     # would block a re-scan for 6 hours; a new key lets the improved reader try again now.
+    # v702 (owner, 8 Dec: 'the bot presses random places'): the grid search tapped up to 60 places of the city for
+    # up to 6 minutes (Crownss 7 Dec 22:00-22:04, tavern) - it is switched off. A building is found by its picture,
+    # its name in the city survey or the spot it was seen at before; else the task waits and says so.
+    if not SCAN_GRID_ON[0]:
+        last = float(NOGRID_SAID.get((_char_key(), kind), 0))
+        if _t.time() - last > 6 * 3600:
+            NOGRID_SAID[(_char_key(), kind)] = _t.time()
+            log(f"    - {kind}: not found by picture or name - the city is not searched by tapping (no grid search)")
+        return None
     last = (_bpos(kind + "_fail2") or 0)
     if _t.time() - float(last) < 6 * 3600:
         return None
@@ -6911,8 +6946,7 @@ def _open_tavern(g, sleep, which="chests"):
     mem = _bpos("tavern")
     if mem:
         spots.append(tuple(mem))
-    if (0.835, 0.505) not in spots:
-        spots.append((0.835, 0.505))
+    # v702: the fixed default spot (0.835, 0.505) is no longer tapped - on another city layout it is something else
     for (x, y) in spots:
         if _tavern_try(g, sleep, x, y, which=which):
             if not mem or tuple(mem) != (x, y):
@@ -10579,11 +10613,14 @@ def read_marches(g, sleep):
     out = []
     misses = 0
     for k in range(int(n or 0)):
-        if misses >= 2:                                      # v685: two taps that opened no army - the rest are not armies
-            log(f"    read_marches: 2 cards opened no army - the other {int(n) - k} not tapped")
+        if misses >= 1:                                      # v702 (owner, 8 Dec: 'no random taps'): the first tap
+            log(f"    read_marches: a card opened no army - the other {int(n) - k} not tapped")   # that opens no army
+            break                                            # ends the reading (was: two)
+        if k >= len(icons0):                                 # v702: no card seen there - no tap at a guessed place
+            log(f"    read_marches: {int(n) - k} army(ies) counted but no card seen for them - not tapped")
             break
         img = g.screenshot()
-        cy = (icons0[k][0] - 0.026) if k < len(icons0) else MARCH_Y0 + MARCH_DY * k
+        cy = icons0[k][0] - 0.026
         st = _march_status(img, k)
         por = img[int((cy - 0.026) * h):int((cy + 0.026) * h), int(0.945 * w):int(0.99 * w)]
         av = ""
