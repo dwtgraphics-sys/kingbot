@@ -235,8 +235,12 @@ def _recall_by_list(g, sleep):
         n += 1
         from common import close_gem_dialogs
         gem = close_gem_dialogs(g)
+        left = common.LEAVE_GARRISON_OK[0] == "done"
         common.LEAVE_GARRISON_OK[0] = False
-        sleep(1.5)
+        sleep(2.5)
+        if left:                                             # 7 Dec 21:37: 'Retreating 00:11:22 - Your City'
+            log("  flag_credit: 'leave the garrison?' answered YES - the army is going home")
+            break
         if not (g.find_image("btn_troops_return", 0.80, find_all=True, img=g.screenshot()) or []):
             log("  flag_credit: the army left the garrison and is going home")
             break

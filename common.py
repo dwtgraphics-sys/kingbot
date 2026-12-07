@@ -522,6 +522,7 @@ def close_gem_dialogs(g=None):
                 yes = (no[0][0] - 0.183, no[0][1])
                 log("  notice 'leave the garrison?' - pressing YES (the army is called home on purpose)")
                 g._click_absolute(*yes); time.sleep(2.0)
+                LEAVE_GARRISON_OK[0] = "done"
                 continue
             if _re.search(r"quit\s+current\s+mission", body):
                 yes = (no[0][0] - 0.183, no[0][1])
