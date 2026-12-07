@@ -4091,6 +4091,8 @@ def join_rally(g, sleep, max_troops=600000, max_armies=2, quiet=False, min_ap_re
             max_troops = 10 ** 9
         if daily_cap_on is False:
             daily_cap = 0
+    if daily_cap_on is None and not daily_cap:
+        daily_cap = 10                                   # v712 Phase 3 (FanBot default): 10 rallies joined a day
     try:
         cap = int(daily_cap or 0)
         if cap > 0:
@@ -5572,7 +5574,7 @@ def _barb_day(add=0):
 def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1, need_qin=False, dry_run=False,
                       chain=True, use_ap_items=False, max_attacks=30, wait_between=40, commander1="", commander2="",
                       troops=100000, troop_type="archer", marches=1, extra_marches=None,
-                      queues=None, per_target=1, strongest_first=False, daily_max_on=False, daily_max=100,
+                      queues=None, per_target=1, strongest_first=False, daily_max_on=True, daily_max=100,
                       min_ap_on=False, min_ap=500, restart_full_ap=True, radius_km=50, min_troops_pct=0):
     """Search a barbarian (max_level down to min_level), tick 'Hold position', attack with loadout <n>.
     v525 (owner): the dashboard's troop queues. Each queue that is switched on is one army: commander /
@@ -5803,7 +5805,7 @@ def attack_barbarians(g, sleep, min_level=1, max_level=10, hold=True, loadout=1,
 SMART["attack_barbarians"] = attack_barbarians
 
 
-def chain_barbarians(g, sleep, queues=None, min_level=1, max_level=10, daily_max_on=False, daily_max=100,
+def chain_barbarians(g, sleep, queues=None, min_level=1, max_level=10, daily_max_on=True, daily_max=100,
                      use_ap_items=False, min_ap_on=False, min_ap=500, restart_full_ap=False, return_no_ap=False,
                      strongest_first=False, cluster_km=3, min_chain=2, radius_km=50, aoe_km=1, min_troops_pct=55,
                      recall_gather=False, wait_in_cluster=True):

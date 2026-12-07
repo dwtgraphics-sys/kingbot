@@ -135,10 +135,7 @@ def sched_cfg(settings):
             a, b = _hm(x.get("from")), _hm(x.get("to"))
             if a is not None and b is not None and a != b:
                 rows.append({"from": a, "to": b, "profile": str(x.get("profile") or "")[:40]})
-    try:
-        mx = max(0, min(int(c.get("offset_max") or 0), 30))
-    except Exception:
-        mx = 0
+    mx = 0                                               # v712 (owner rule 5 Dec): fixed times, no random shift
     return {"enabled": bool(c.get("enabled")) and bool(rows), "ranges": rows, "offset_max": mx,
             "override": c.get("override") if isinstance(c.get("override"), dict) else None}
 
