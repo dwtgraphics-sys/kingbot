@@ -219,9 +219,23 @@ def _recall_by_list(g, sleep):
         hits = [h for h in hits if 0.60 < h[0] < 0.85 and 0.25 < h[1] < 0.85]
         if not hits:
             break
-        g.click_rel(*hits[0]); sleep(2.0)
+        g.click_rel(*hits[0]); sleep(1.2)
+        q = g.screenshot()
+        smart.send_debug_frame("fc_recall_q%d" % (n + 1), q, gap=0)   # v693: what opens after Return
+        try:
+            words = " ".join(b_[4] for b_ in smart._ocr_boxes(q, "fc_recall_q.png", 1.4))[:200]
+        except Exception:
+            words = ""
+        log(f"  flag_credit: Return pressed in the Troops list - the screen reads: {words}")
         n += 1
-        log(f"  flag_credit: Return pressed in the Troops list ({n})")
+        from common import close_gem_dialogs
+        if close_gem_dialogs(g):
+            # 7 Dec 20:54: Return on a garrison opened a gem window (answered NO, nothing spent); pressing it again
+            # five more times only opened it again. No gems are ever spent: stop here.
+            log("  ! flag_credit: calling the army home asks for gems - answered NO; the army stays")
+            n = 0
+            break
+        sleep(1.0)
     smart.send_debug_frame("fc_recall3", g.screenshot(), gap=0)   # what the list shows after (a question? retreating?)
     smart.recover_screen(g)
     return n
