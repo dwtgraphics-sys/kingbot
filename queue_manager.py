@@ -1165,6 +1165,30 @@ def press_row_action(g, sleep, section, match=None, words=None):
             break
     if not spot:                             # v444: no glowing ring (HJDF: Info / Upgrade / Train, none lit) - the old
         btns = menu_buttons(g, img)          # fixed spot fell BETWEEN two buttons. The action is the right-most one.
+        if not btns:
+            # v663 (Crownss, 7 Dec): the city camera was very close - the building's buttons were twice their size
+            # and half below the screen, nothing was found and no training window opened in any building. The
+            # wheel moves the camera back, step by step, until the buttons have their usual size.
+            try:
+                import pyautogui, smart
+                for z in range(6):
+                    pyautogui.moveTo(*g.to_screen(0.60, 0.42))
+                    pyautogui.scroll(-2 * 120); sleep(1.8)
+                    img = g.screenshot()
+                    btns = menu_buttons(g, img)
+                    if btns:
+                        log(f"    queue_manager: the city camera was too close - moved back {z + 1} step(s), "
+                            f"{len(btns)} menu button(s) seen")
+                        break
+                if not btns:                 # the building lost its menu on the way: the row is tapped again
+                    if tap_row(g, sleep, section, words=words, match=match):
+                        sleep(3)
+                        img = g.screenshot()
+                        btns = menu_buttons(g, img)
+                smart.send_debug_frame("qm_zoom", img, gap=1800)
+                spot = glowing_button(g, img) if btns else None
+            except Exception as e:
+                log(f"    queue_manager: camera step failed ({e!r})")
         if btns:
             spot = btns[-1]
             log(f"    queue_manager: no glowing button - pressing the right-most of {len(btns)} menu button(s)")
