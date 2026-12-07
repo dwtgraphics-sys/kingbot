@@ -6361,7 +6361,7 @@ def read_commanders(g, sleep):
             key = _re.sub(r"[^0-9A-Za-z_-]+", "_", str(who)).strip("_")[:30] or "char"
             pf = os.path.join(BASE, "commanders_by_char.json")
             store = load_json(pf, {})
-            store[key] = {"list": control.CITY["commanders"], "at": control.CITY["commanders_at"]}
+            store[key] = {"list": control.CITY["commanders"], "at": control.CITY["commanders_at"], "ts": time.time()}   # v708: kept 30 days
             save_json(pf, store)
         except Exception as e:
             log(f"  ! read_commanders: could not keep per character: {e!r}")
@@ -6436,7 +6436,7 @@ def read_commanders(g, sleep):
             key = _re.sub(r"[^0-9A-Za-z_-]+", "_", str(who)).strip("_")[:30] or "char"
             pf = os.path.join(BASE, "commanders_by_char.json")
             store = load_json(pf, {})
-            store[key] = {"list": control.CITY["commanders"], "at": control.CITY["commanders_at"]}
+            store[key] = {"list": control.CITY["commanders"], "at": control.CITY["commanders_at"], "ts": time.time()}   # v708: kept 30 days
             save_json(pf, store)
     except Exception as e:
         log(f"  ! read_commanders: could not keep per character: {e!r}")
@@ -6448,7 +6448,39 @@ def read_commanders(g, sleep):
     return True if found else "retry"
 
 
-SMART["read_commanders"] = read_commanders
+COMMANDERS_KEEP_DAYS = 30                                    # v708 (owner, 8 Dec): commanders read once, kept 30 days
+
+
+def commanders_age_days(who=None):
+    """Days since this character's commanders were read (None = never read / not kept)."""
+    import control, datetime as _dt, re as _re
+    from common import load_json
+    who = who or (control.CITY.get("rotation") or {}).get("char") or control.CITY.get("profile_char") or _char_key()
+    key = _re.sub(r"[^0-9A-Za-z_-]+", "_", str(who)).strip("_")[:30] or "char"
+    cs = (load_json(os.path.join(BASE, "commanders_by_char.json"), {}) or {}).get(key) or {}
+    if not cs.get("list"):
+        return None
+    ts = cs.get("ts")
+    if not ts:
+        try:
+            ts = _dt.datetime.strptime(str(cs.get("at", ""))[:16], "%Y-%m-%d %H:%M").timestamp()
+        except Exception:
+            return 0.0                                   # an old entry without a readable date counts as fresh
+    return (time.time() - float(ts)) / 86400
+
+
+def read_commanders_auto(g, sleep):
+    """v708 (owner, 8 Dec): commanders are read once and kept 30 days per character; the dashboard button
+    «قراءة القادة» reads them again at any time. Automatic reading only when none are kept or they are 30 days old."""
+    age = commanders_age_days()
+    if age is not None and age < COMMANDERS_KEEP_DAYS:
+        log(f"  - read_commanders: kept from {age:.0f} day(s) ago (renewed after {COMMANDERS_KEEP_DAYS} days or on request)")
+        return True
+    log("  read_commanders: " + ("none kept for this character" if age is None else f"{age:.0f} days old") + " - reading them")
+    return read_commanders(g, sleep)
+
+
+SMART["read_commanders"] = read_commanders_auto
 SMART["attack_barbarians_test"] = lambda g, sleep: attack_barbarians(g, sleep, 8, 12, True, True)
 SMART["attack_barbarians_once"] = lambda g, sleep: attack_barbarians(g, sleep, 8, 12, True, 1, True, False, chain=False)
 SMART["attack_barbarians_chain3"] = lambda g, sleep: attack_barbarians(g, sleep, 8, 12, True, 1, True, False, chain=True, max_attacks=3)
@@ -10915,7 +10947,24 @@ def leader_members(g, sleep, only_char="", **kw):
     return lm.run(g, sleep, only_char=only_char)
 
 
-SMART["leader_members"] = leader_members
+def leader_members_auto(g, sleep, only_char="", **kw):
+    """v708 (owner, 8 Dec): the members page is read on request (dashboard «قراءة الأعضاء» = action read_members);
+    the activity itself reads only when this character has no reading yet."""
+    import leader_members as lm
+    from common import load_json
+    try:
+        import health_link
+        who = health_link.char() or "default"
+    except Exception:
+        who = "default"
+    have = (load_json(lm.STATE, {}) or {}).get(who)
+    if have:
+        log(f"  - leader_members: read at {have.get('at', '?')} - read again only on request from the dashboard")
+        return True
+    return leader_members(g, sleep, only_char=only_char, **kw)
+
+
+SMART["leader_members"] = leader_members_auto
 
 
 def marker_probe(g, sleep, **kw):

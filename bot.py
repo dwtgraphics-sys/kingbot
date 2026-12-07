@@ -316,7 +316,6 @@ def _daycheck(name=None, ok=None):
     try:
         import daycheck, control as _c
         en = {t.get("routine") for t in (cur_data().get("tasks") or []) if t.get("enabled")}
-        en.add("read_commanders")
         if name:
             daycheck.record(smart._char_key(), name, ok)
         _c.CITY["daycheck"] = daycheck.snapshot(en)
@@ -1783,8 +1782,14 @@ def _do_action(g, req):
             sys.exit(RESTART_CODE)
         elif do == "read_profile":
             smart.read_profile(g, sleep)
+        elif do == "read_members":                               # v708: dashboard button - alliance members now
+            _r = smart.leader_members(g, sleep)
+            if _r is False or _r == "retry":
+                return "failed: the alliance members page did not open"
         elif do == "read_commanders":
-            smart.read_commanders(g, sleep)
+            _r = smart.read_commanders(g, sleep)                 # v708: the button always reads (and restarts the 30 days)
+            if _r is False or _r == "retry":
+                return "failed: no commander was read"
         elif do == "run_task":                                   # v316: dashboard "test now" - one task, once
             routine = str(req.get("routine") or "")
             fn = smart.SMART.get(routine)
@@ -1920,7 +1925,7 @@ TASK_STATE_FILE = os.path.join(BASE, "task_state.json")
 DEFAULT_EVERY = {"city_upgrade": [20, 30], "city_research": [30, 45], "repair_wall": [30, 45], "conduct_watch": [110, 130], "collect_city": [60, 180], "daily_objectives": [480, 480], "alliance_tech": [120, 120], "alliance_gifts": [30, 90], "alliance_help": [5, 10], "alliance_center": [120, 180],
                  "tavern": [8, 10], "sunset_canyon": [120, 180], "hunt_guardians": [60, 90], "merchant": [30, 45],
                  "heal": [30, 45], "research": [30, 45], "build_upgrade": [30, 45], "upgrade_city_hall": [30, 45], "read_mail": [3, 10], "read_profile": [60, 90], "read_characters": [720, 720], "read_marches": [15, 20], "materials": [60, 90], "read_commanders": [10080, 10080], "events": [120, 150]}
-DAILY_ONCE = {"vip_chests", "tavern_legendary", "read_commanders"}   # v505 (owner): commanders once a game day per character
+DAILY_ONCE = {"vip_chests", "tavern_legendary", "read_commanders"}   # v505; v708: commanders kept 30 days (read_commanders_auto)
 #                # v492: vip_shop has its own weekly rule (vip_shop_rule)     # v67: once per game day (UTC); the day is stored in task_state
 
 
@@ -2142,8 +2147,11 @@ def _refresh_after_switch():
         # turn after 00:00 UTC. The day mark is per character (daily_key), the result goes to the day table.
         _cday = datetime.datetime.utcnow().strftime("%Y-%m-%d")
         try:
-            if st.get(daily_key("read_commanders")) == _cday:
-                log("  commanders: already read today for this character")
+            _cage = smart.commanders_age_days(name)                      # v708: once, kept 30 days
+            if _cage is not None and _cage < smart.COMMANDERS_KEEP_DAYS:
+                log(f"  commanders: kept from {_cage:.0f} day(s) ago - not read again (dashboard button reads on request)")
+            elif st.get(daily_key("read_commanders")) == _cday:
+                log("  commanders: already tried today for this character")
             else:
                 ctl.write_status(state="working", task="reading the commanders of this character")
                 _t0 = time.time()
@@ -2151,7 +2159,6 @@ def _refresh_after_switch():
                 log(f"  commanders: read took {int(time.time() - _t0)} s")
                 if _cres is not False and _cres != "retry":
                     st[daily_key("read_commanders")] = _cday
-                _daycheck("read_commanders", _cres)
         except (Stop, SystemExit, pyautogui.FailSafeException):
             raise
         except Exception as e:

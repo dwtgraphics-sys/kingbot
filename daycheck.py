@@ -17,7 +17,7 @@ FILE = os.path.join(BASE, "daycheck.json")
 
 # the rewards that are there every day, in the order shown
 ITEMS = ("vip_chests", "daily_objectives", "alliance_gifts", "alliance_help", "tavern", "tavern_legendary",
-         "collect_city", "events", "read_mail", "read_commanders")
+         "collect_city", "events", "read_mail")                 # v708: commanders are no longer read every day
 LABEL = {"vip_chests": "صناديق VIP", "daily_objectives": "المهام اليومية", "alliance_gifts": "هدايا وتبرع التحالف",
          "alliance_help": "مساعدة التحالف", "tavern": "صناديق الحانة", "tavern_legendary": "الصندوق الأسطوري",
          "collect_city": "جمع موارد المدينة", "events": "مكافآت الأحداث", "read_mail": "البريد", "read_commanders": "قراءة القادة"}
