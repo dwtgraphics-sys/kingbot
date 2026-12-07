@@ -10495,10 +10495,11 @@ def heal_wounded(g, sleep, **_):
 SMART["heal_wounded"] = heal_wounded
 
 
-def flag_credit(g, sleep, **kw):
-    """v654 (owner): daily alliance credit - a one-troop army builds an alliance flag, home at 20,000 credits."""
+def flag_credit(g, sleep, x=0, y=0, units=1, credit_limit=20000, only_char="", probe=False, force=False, **kw):
+    """v654 (owner): daily alliance credit - a one-troop army builds an alliance flag, home at 20,000 credits.
+    v655: named options (run_task passes only the options the function names)."""
     import flag_credit as fc
-    return fc.run(g, sleep, **kw)
+    return fc.run(g, sleep, x=x, y=y, units=units, credit_limit=credit_limit, only_char=only_char, probe=probe, force=force)
 
 
 SMART["flag_credit"] = flag_credit
