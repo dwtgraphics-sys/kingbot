@@ -50,11 +50,11 @@ def run(g, sleep, only_char="", **_):
     smart.send_debug_frame("lm_ally", img, gap=0)
     bx = _words(g, img, "lm_ally.png")
     log("  leader_members: Alliance window reads: " + " | ".join(str(b[4]) for b in bx)[:300])
-    spot = _press_word(g, sleep, bx, img, "members", "member")
-    if not spot:
-        log("  ! leader_members: no 'Members' on the Alliance window (picture lm_ally)")
-        smart._ally_close(g, sleep)
-        return True
+    # The Members page is the second tab on the window's left edge (the people icon, under the alliance shield);
+    # 'Members: 56/63' on the banner is only a label (7 Dec: tapping it opened nothing).
+    hh, ww = img.shape[:2]
+    tab = (0.5 - 0.303 * (hh / ww) / (710 / 946), 0.428)  # 0.197, 0.428 on the 946x710 window
+    g.click_rel(*tab); sleep(3)
     page = g.screenshot()
     smart.send_debug_frame("lm_members", page, gap=0)
     pb = _words(g, page, "lm_members.png")
