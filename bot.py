@@ -1454,7 +1454,7 @@ BADGE_RUN = {}
 
 
 RUN_TASK_OK = ("city_upgrade", "city_research", "repair_wall", "read_city_hall", "build_new", "rally_fort", "attack_barbarians", "chain_barbarians", "gather", "tavern", "merchant", "alliance_help", "collect_city",
-               "vip_chests", "train_troops", "train", "attack_baulur", "auto_shield", "fill_pass", "conduct_watch", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center", "research", "daily_objectives", "events", "read_commanders", "gather_gems", "leader_resource_point", "marker_probe", "heal_wounded")
+               "vip_chests", "train_troops", "train", "attack_baulur", "auto_shield", "fill_pass", "conduct_watch", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center", "research", "daily_objectives", "events", "read_commanders", "gather_gems", "leader_resource_point", "marker_probe", "heal_wounded", "flag_credit")
 NO_GAME_ACTIONS = ("conduct_resume", "purge_characters", "install_obs", "update_now", "health_override", "health_clear_blacklist")
 
 

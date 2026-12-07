@@ -10493,3 +10493,12 @@ def heal_wounded(g, sleep, **_):
 
 
 SMART["heal_wounded"] = heal_wounded
+
+
+def flag_credit(g, sleep, **kw):
+    """v654 (owner): daily alliance credit - a one-troop army builds an alliance flag, home at 20,000 credits."""
+    import flag_credit as fc
+    return fc.run(g, sleep, **kw)
+
+
+SMART["flag_credit"] = flag_credit

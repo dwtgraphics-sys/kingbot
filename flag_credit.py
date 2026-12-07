@@ -1,0 +1,229 @@
+"""v654 (owner, 7 Dec): Daily alliance credit from building an alliance flag with a one-troop army.
+
+Every army that builds for its alliance earns its player 1 alliance credit a second, up to 20,000 a day (UTC day).
+Once a day per character: camera to the flag's X/Y; if a flag stands there being built, the army joins its
+construction; if the spot is empty, the bot places an alliance flag there first (Alliance -> Territory ->
+Alliance Flags -> BUILD, the same way as the Resource Point). The army is sent with 1 troop. After 20,000 seconds
+of building (plus the march there) the army is called home.
+The owner allowed this one task for W85 while W85 is in safe mode (7 Dec). Never gems, never ESC.
+Frames fc_*.jpg go to the outbox.
+"""
+import datetime
+import os
+import re
+import time
+
+from common import log, BASE, load_json, save_json
+
+STATE = os.path.join(BASE, "state", "flag_credit.json")
+TRAVEL = 900                                   # seconds allowed for the march to reach the flag
+
+
+def _who():
+    try:
+        import health_link
+        return health_link.char() or "default"
+    except Exception:
+        return "default"
+
+
+def _day():
+    return datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+
+
+def _dbg(name, img):
+    try:
+        import smart
+        smart.send_debug_frame("fc_" + name, img, gap=0)
+    except Exception:
+        pass
+
+
+def _words(g, img):
+    import resource_point
+    return resource_point._boxes(g, img)
+
+
+def _one_troop(g, sleep):
+    """New Troop window: CLEAR, then the first troop row's count box -> 1. Frame fc_army."""
+    import smart
+    g.click_rel(0.521, 0.697); sleep(1.2)                    # CLEAR
+    img = g.screenshot()
+    H, W = img.shape[:2]
+    crop = img[int(0.31 * H):int(0.59 * H), int(0.47 * W):int(0.95 * W)]
+    boxes = smart._ocr_boxes(crop, "fc_rows.png", 2.0)
+    row = None
+    for x1, y1, x2, y2, t in boxes:
+        if re.search(r"[a-z]{4,}", str(t).lower()) and not re.search(r"\d", str(t)):
+            row = (int(0.31 * H) + (y1 + y2) / 2.0) / H + 0.028      # the slider sits under the unit name
+            break
+    if row is None:
+        _dbg("army", img)
+        log("    flag_credit: no troop row read in New Troop (frame fc_army)")
+        return False
+    smart._drag(g, 0.513, row, 0.522, row); sleep(1.2)       # a nudge from 0: the smallest count the slider gives
+    img = g.screenshot()
+    _dbg("army", img)
+    try:
+        t = " ".join(str(b[4]) for b in smart._ocr_boxes(img[int((row - 0.05) * H):int((row + 0.05) * H), int(0.55 * W):int(0.95 * W)], "fc_cnt.png", 2.0))
+        log(f"    flag_credit: troop count now '{t[:30]}'")
+    except Exception:
+        pass
+    return True
+
+
+def _send(g, sleep, probe):
+    """New Troop is open -> 1 troop -> MARCH (probe: stop before MARCH)."""
+    import smart
+    nt = g.find_image("btn_new_troop", 0.78)
+    if nt:
+        g.click_rel(*nt[0][:2]); sleep(3)
+    if not g.find_image("btn_march", 0.78):
+        _dbg("no_march", g.screenshot())
+        log("  ! flag_credit: the New Troop window did not open (frame fc_no_march)")
+        smart.recover_screen(g)
+        return False
+    _one_troop(g, sleep)
+    if probe:
+        log("  flag_credit: probe - stopped before MARCH")
+        smart.recover_screen(g)
+        return False
+    m = g.find_image("btn_march", 0.78)
+    g.click_rel(*m[0][:2]); sleep(3)
+    if g.find_image("btn_march", 0.78):
+        _dbg("stuck", g.screenshot())
+        log("  ! flag_credit: the army did not leave (frame fc_stuck)")
+        smart.recover_screen(g)
+        return False
+    return True
+
+
+def _join_existing(g, sleep, probe):
+    """A flag under construction at the camera's centre: its popup's Build / Reinforce button -> New Troop."""
+    import smart
+    import resource_point
+    for spot in (resource_point.GHOST, (0.49, 0.44), (0.49, 0.53)):
+        g.click_rel(*spot); sleep(2.5)
+        img = g.screenshot()
+        bx = _words(g, img)
+        low = " ".join(b[3] for b in bx)
+        if "flag" in low:
+            _dbg("popup", img)
+            btn = next((b for b in bx if b[3].strip() in ("build", "reinforce", "construct", "help build", "join")), None)
+            if btn:
+                g.click_rel(btn[0], btn[1]); sleep(3)
+                return _send(g, sleep, probe)
+            log(f"    flag_credit: a flag stands here but no Build button was read ('{low[:80]}')")
+            smart.recover_screen(g)
+            return None
+        if "unoccupied" in low:
+            smart.recover_screen(g)
+            return "empty"
+        smart.recover_screen(g)
+    return "empty"
+
+
+def _place_new(g, sleep, x, y, probe):
+    """Alliance -> Territory -> Alliance Flags -> BUILD on the flag card -> the placement's blue BUILD -> New Troop."""
+    import smart
+    import resource_point as rp
+    if not rp._territory(g, sleep):
+        return False
+    img = g.screenshot()
+    bx = _words(g, img)
+    row = next((b for b in bx if "alliance flags" in b[3] or b[3].strip() == "flags"), None)
+    if not row:
+        _dbg("territory", img)
+        log("  ! flag_credit: 'Alliance Flags' not found on the Territory page (frame fc_territory)")
+        rp._close(g, sleep)
+        return False
+    g.click_rel(0.45, row[1]); sleep(2.5)
+    img = g.screenshot()
+    bx = _words(g, img)
+    builds = [b for b in bx if b[3].strip().startswith("build") and b[1] > row[1]]
+    _dbg("flags", img)
+    if not builds:
+        log("  ! flag_credit: no BUILD under Alliance Flags (no right, or no flags left) (frame fc_flags)")
+        rp._close(g, sleep)
+        return False
+    b = min(builds, key=lambda b: b[1])
+    g.click_rel(b[0], b[1]); sleep(4)
+    img = g.screenshot()
+    _dbg("placing", img)
+    ok = rp._place_button(g, img)
+    if not isinstance(ok, tuple):
+        log(f"  - flag_credit: the game does not take a flag at {x},{y} ({ok or 'no BUILD card'}) (frame fc_placing)")
+        rp._leave_placing(g, sleep)
+        return False
+    if probe:
+        log("  flag_credit: probe - the flag fits here; stopped before placing it")
+        rp._leave_placing(g, sleep)
+        return False
+    g.click_rel(*ok); sleep(3)
+    return _send(g, sleep, probe)
+
+
+def _recall(g, sleep):
+    """Every army of this character out on the map goes home (W85 has only this one)."""
+    import smart
+    from common import press_key
+    if smart._in_city(g) or not smart._on_map(g):
+        press_key("space"); sleep(6)
+    img = g.screenshot()
+    icons = smart._march_icons(img)
+    out = [y for y, st in icons if st != "return"]
+    n = 0
+    for y in reversed(out):
+        g.click_rel(0.965, y - 0.025); sleep(1.8)
+        hit = smart.find_icon(g, "btn_army_return", 0.6, 1.6, 11, 0.75)
+        if hit:
+            g.click_rel(hit[0], hit[1]); sleep(1.5)
+            n += 1
+    return n
+
+
+def run(g, sleep, x=0, y=0, units=1, credit_limit=20000, only_char="", probe=False, force=False, **_):
+    import resource_point as rp
+    import smart
+    who = _who()
+    if only_char and str(only_char).lower() not in str(who).lower():
+        log(f"  - flag_credit: meant for {only_char}, the game is on {who} - nothing done")
+        return True
+    st = load_json(STATE, {}) or {}
+    me = st.get(who) or {}
+    if me.get("day") != _day() or force:
+        me = {"day": _day()}
+    if me.get("recalled"):
+        log("  - flag_credit: today's credits are done - next UTC day")
+        return True
+    if me.get("sent_at"):
+        left = float(me["sent_at"]) + TRAVEL + int(credit_limit) - time.time()
+        if left > 0:
+            log(f"  - flag_credit: the army is building - home in {int(left // 60)} min")
+            return True
+        n = _recall(g, sleep)
+        log(f"  flag_credit: {credit_limit:,} credits reached (by time) - {n} army(ies) called home")
+        me["recalled"] = True
+        st[who] = me; save_json(STATE, st)
+        return True
+    try:
+        x, y = int(x or 0), int(y or 0)
+    except Exception:
+        x, y = 0, 0
+    if not (x > 0 and y > 0):
+        log("  - flag_credit: no flag X/Y set - nothing done")
+        return True
+    if not rp._goto(g, sleep, x, y):
+        log(f"  ! flag_credit: the camera did not go to {x},{y}")
+        return "retry"
+    smart.recover_screen(g)
+    r = _join_existing(g, sleep, probe)
+    if r == "empty":
+        log(f"  flag_credit: {x},{y} is empty - placing a new alliance flag there")
+        r = _place_new(g, sleep, x, y, probe)
+    if r is True:
+        me["sent_at"] = time.time()
+        st[who] = me; save_json(STATE, st)
+        log(f"  flag_credit: army with {units} troop sent to build the flag at {x},{y} - home after {credit_limit:,} credits")
+    smart.recover_screen(g)
+    return True
