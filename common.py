@@ -912,6 +912,11 @@ def recover_screen(g=None, tries=4):
                     else:
                         log("  ! BACK was pressed 3 times and nothing changed - words on the screen: "
                             + " | ".join(t for _, t in tl if t)[:160])
+                        try:                                 # v666: its picture for the reader (every 30 min at most)
+                            import smart as _sm
+                            _sm.send_debug_frame("stuck_window", g.screenshot(), gap=1800)
+                        except Exception:
+                            pass
                 except Exception as e:
                     log(f"    (stuck-BACK read failed: {e!r})")
             if not done:
