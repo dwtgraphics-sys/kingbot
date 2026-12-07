@@ -16,6 +16,7 @@ import time
 from common import log, BASE, load_json, save_json
 
 STATE = os.path.join(BASE, "state", "flag_credit.json")
+UNITS = [1]
 TRAVEL = 900                                   # seconds allowed for the march to reach the flag
 
 
@@ -44,7 +45,7 @@ def _words(g, img):
     return resource_point._boxes(g, img)
 
 
-def _one_troop(g, sleep):
+def _one_troop(g, sleep, units=1):
     """New Troop window: CLEAR, then the first troop row's count box -> 1. Frame fc_army."""
     import smart
     g.click_rel(0.521, 0.697); sleep(1.2)                    # CLEAR
@@ -61,14 +62,29 @@ def _one_troop(g, sleep):
         _dbg("army", img)
         log("    flag_credit: no troop row read in New Troop (frame fc_army)")
         return False
-    smart._drag(g, 0.513, row, 0.522, row); sleep(1.2)       # a nudge from 0: the smallest count the slider gives
-    img = g.screenshot()
-    _dbg("army", img)
+    # v659: the count box at the right end of the row takes a typed number (7 Dec: the slider nudge gave 374)
+    def _count():
+        im = g.screenshot()
+        t = " ".join(str(b[4]) for b in smart._ocr_boxes(im[int((row - 0.022) * H):int((row + 0.022) * H), int(0.66 * W):int(0.75 * W)], "fc_cnt.png", 3.0))
+        m = re.search(r"\d[\d,]*", t)
+        return (int(m.group(0).replace(",", "")) if m else None), im
     try:
-        t = " ".join(str(b[4]) for b in smart._ocr_boxes(img[int((row - 0.05) * H):int((row + 0.05) * H), int(0.55 * W):int(0.95 * W)], "fc_cnt.png", 2.0))
-        log(f"    flag_credit: troop count now '{t[:30]}'")
-    except Exception:
-        pass
+        import baulur
+        from common import press_key
+        g.click_rel(0.702, row); sleep(1.0)
+        baulur._type_digits(int(units), sleep)
+        press_key("enter"); sleep(1.2)
+    except Exception as e:
+        log(f"    (flag_credit: typing the troop count failed: {e!r})")
+    n, img = _count()
+    if n != int(units):
+        _dbg("count", img)
+        log(f"    flag_credit: the count box shows {n} after typing {units} - using the slider's smallest step (frame fc_count)")
+        if not n:
+            smart._drag(g, 0.513, row, 0.522, row); sleep(1.2)
+            n, img = _count()
+    _dbg("army", img)
+    log(f"    flag_credit: troop count now {n}")
     return True
 
 
@@ -83,7 +99,7 @@ def _send(g, sleep, probe):
         log("  ! flag_credit: the New Troop window did not open (frame fc_no_march)")
         smart.recover_screen(g)
         return False
-    _one_troop(g, sleep)
+    _one_troop(g, sleep, UNITS[0])
     if probe:
         log("  flag_credit: probe - stopped before MARCH")
         smart.recover_screen(g)
@@ -220,6 +236,10 @@ def run(g, sleep, x=0, y=0, units=1, credit_limit=20000, only_char="", probe=Fal
         st[who] = me; save_json(STATE, st)
         return True
     try:
+        UNITS[0] = max(1, int(units or 1))
+    except Exception:
+        UNITS[0] = 1
+    try:
         x, y = int(x or 0), int(y or 0)
     except Exception:
         x, y = 0, 0
@@ -237,6 +257,6 @@ def run(g, sleep, x=0, y=0, units=1, credit_limit=20000, only_char="", probe=Fal
     if r is True:
         me["sent_at"] = time.time()
         st[who] = me; save_json(STATE, st)
-        log(f"  flag_credit: army with {units} troop sent to build the flag at {x},{y} - home after {credit_limit:,} credits")
+        log(f"  flag_credit: army sent to build the flag at {x},{y} - home after {credit_limit:,} credits")
     smart.recover_screen(g)
     return True
