@@ -113,6 +113,9 @@ def alliance_help(g, sleep, max_helps=6):
     element was looked for and not found, 300 times a day. Now the bubble itself is pressed; in the alliance window
     the Help tile is opened (word 'Help', red number on it) and the HELP ALL button there is pressed."""
     import control
+    import daily_counts
+    if daily_counts.reached("alliance_help", "helps"):         # v706 (owner, 8 Dec): 100 helps a day per character
+        return True
     pressed = _alliance_help_clicks(g, sleep, max_helps)
     if not pressed:
         try:
@@ -125,7 +128,7 @@ def alliance_help(g, sleep, max_helps=6):
         except Exception as e:
             log(f"    (help bubble press failed: {e!r})")
     if pressed:
-        log(f"  alliance_help: helped {pressed} request(s)")
+        log(f"  alliance_help: helped {pressed} request(s) (today {daily_counts.bump('alliance_help', pressed)})")
         return True
 
     import time as _t
@@ -167,7 +170,7 @@ def alliance_help(g, sleep, max_helps=6):
         except Exception as e:
             log(f"    (alliance window help failed: {e!r})")
     if pressed:
-        log(f"  alliance_help: helped {pressed} request(s) from the alliance window")
+        log(f"  alliance_help: helped {pressed} request(s) from the alliance window (today {daily_counts.bump('alliance_help', pressed)})")
     else:
         log("  alliance_help: no help request right now")
     try:

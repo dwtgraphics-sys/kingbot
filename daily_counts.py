@@ -6,7 +6,7 @@ import os
 from common import BASE, load_json, save_json, log
 
 PATH = os.path.join(BASE, "state", "daily_counts.json")
-DEFAULTS = {"scout": 10, "rally_fort": 15}
+DEFAULTS = {"scout": 10, "rally_fort": 15, "alliance_help": 100}   # v706: 100 helps a day (FanBot default)
 LIMITS = dict(DEFAULTS)
 
 
@@ -36,12 +36,12 @@ def count(kind):
     return int(((d.get(_day()) or {}).get(_who()) or {}).get(kind, 0))
 
 
-def bump(kind):
+def bump(kind, n=1):
     d = load_json(PATH, {}) or {}
     day = _day()
     d = {day: d.get(day) or {}}                       # only today is kept
     me = d[day].setdefault(_who(), {})
-    me[kind] = int(me.get(kind, 0)) + 1
+    me[kind] = int(me.get(kind, 0)) + int(n)
     save_json(PATH, d)
     return me[kind]
 
