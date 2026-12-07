@@ -871,6 +871,14 @@ def recover_screen(g=None, tries=4):
                     continue
             except Exception as e:
                 log(f"    (start-screen read failed: {e!r})")
+        if not xb:
+            # v683 (Crownss, 7 Dec): the kingdom's history scroll shows a BACK look-alike, so its own X (btn_x_chronicle,
+            # matched at 0.96 on the real picture) was never tried: BACK x2 + a missed X, round after round, for 23 min.
+            cx0 = g.find_image("btn_x_chronicle", 0.85, img=img)
+            if cx0 and 0.65 < cx0[0][0] < 0.92 and cx0[0][1] < 0.40:
+                log("  ! the kingdom history (chronicle) was open - closing it with its X")
+                g.click_rel(*cx0[0]); time.sleep(2)
+                continue
         if xb:
             log("  ! a window was left open - pressing X")
             g._click_absolute(*xb[0])
@@ -886,7 +894,7 @@ def recover_screen(g=None, tries=4):
             BACK_REP[1] = BACK_REP[1] + 1 if BACK_REP[0] == bp else 1
             BACK_REP[0] = bp
             done = False
-            if BACK_REP[1] >= 3:
+            if BACK_REP[1] >= 2:                             # v683: read after one useless BACK, not two
                 BACK_REP[1] = 0
                 try:
                     import smart
@@ -903,7 +911,8 @@ def recover_screen(g=None, tries=4):
                         # does nothing; it stayed open for minutes in every round. Its X stands on the title's line.
                         hb = next(b for b, t in tl if "history of kingdom" in t)
                         log("  ! the kingdom's history page was open (BACK does nothing) - pressing its X")
-                        g._click_absolute(min(0.95, 0.5 + 0.333 * H / W), ((hb[1] + hb[3]) / 2) / H)
+                        # v683: measured on the real page (946x710): X at 0.793 = centre + 0.39 x height (was 0.333 -> missed)
+                        g._click_absolute(min(0.95, 0.5 + 0.39 * H / W), ((hb[1] + hb[3]) / 2) / H)
                         time.sleep(2.5)
                         done = True
                     elif next((b for b, t in tl if t.replace(" ", "") in ("gotit!", "gotit")), None):

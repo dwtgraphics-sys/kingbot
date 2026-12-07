@@ -5153,6 +5153,11 @@ def _card_march(g, sleep, card):
 
 def _barb_close(g, sleep):
     """Close the ATTACK queue panel without marching: tap empty map spots until the column is gone."""
+    try:                                                     # v683: the column only exists on the map. In the city a dark
+        if what_screen(g) == "city":                         # right edge was taken for it and these "empty" taps hit
+            return                                           # buildings - one opens the kingdom history (23 min lost)
+    except Exception:
+        pass
     for spot in ((0.42, 0.82), (0.30, 0.55), (0.60, 0.30)):
         if not (_queue_cards(g) or _queue_open(g)):          # v528: the column counts even when no card was read
             break
@@ -6222,6 +6227,7 @@ def read_commanders_page(g, sleep):
         if page == 0:
             try:                                             # v532: what the page looked like (a young account reads nothing)
                 cv2.imwrite(os.path.join(__import__("common").BASE, "claude_out", "cmd_full.png"), img)
+                send_debug_frame("cmd_page", img)            # v683: the reader read no level on Crownss - its picture
                 log(f"    commander page: {len(tiles)} portrait tile(s) seen")
             except Exception:
                 pass
@@ -6284,6 +6290,11 @@ def read_commanders(g, sleep):
         except Exception as e:
             log(f"  ! read_commanders: could not keep per character: {e!r}")
         return True
+    if got == {}:
+        # v683: the page opened but its reader saw nothing. The old way below (map, barbarian search, New Troop) then
+        # read 0 commanders too, every time (7 Dec: 7 rounds) - only useless clicks. Wait longer instead.
+        log("  read_commanders: the page opened but nothing was read - the barbarian way is skipped, retry later")
+        return "retry"
     if _in_city(g) or not _on_map(g):
         press_key("space"); sleep(6)
     pos, _ = _barb_search(g, sleep, 1, 10)
@@ -6876,7 +6887,7 @@ def tavern(g, sleep, max_open=12):
     if not _open_tavern(g, sleep):
         log("  ! tavern: the tavern did not open")
         recover_screen(g)
-        return True
+        return "retry"                                       # v683: waits 30, 60, 120 ... min (was every 9 min, 7 times)
     TAVERN_LAST["opened_page"] = True
     opened = 0
     for _ in range(int(max_open)):
@@ -7717,6 +7728,15 @@ def ensure_screen(g, sleep, target, tries=3):
         return screen
     if (target, screen) in (("city", "map"), ("map", "city")):   # v240: SPACE switches city <-> map both ways
         for attempt in range(2):
+            try:                                             # v683: Space is refused while a panel is open (38 refusals
+                import common as _cm                         # and 5 s waits each on 7 Dec) - close the panel first
+                if not _cm.screen_is_clear(g):
+                    recover_screen(g); sleep(1)
+                    screen = what_screen(g)
+                    if screen == target:
+                        return screen
+            except Exception:
+                pass
             log(f"  screen: {screen} -> {target} (SPACE)")
             try:
                 g.focus()

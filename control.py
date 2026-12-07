@@ -191,7 +191,8 @@ def _gh_request(path, method="GET", payload=None):
             if method == "GET":
                 return _gh_request(path, method, payload)
             return None
-        if e.code != 404 and not (e.code == 401 and method != "GET"):
+        if e.code != 404 and not (e.code == 401 and method != "GET") and not (e.code == 409 and method == "PUT"):
+            # v683: a PUT 409 (another write moved the branch) is read again and retried by _gh_put_bytes - not logged here
             log(f"! GitHub API {method} {path} HTTP {e.code}")
         return None
     except Exception as e:
@@ -518,6 +519,8 @@ def _gh_put_bytes(path, raw_bytes, message):
             return True
         import time as _t
         _t.sleep(2 + 3 * attempt)
+    if _t.time() - _BAD_TOKEN["at"] > 600:                 # a refused token is already reported on its own
+        log(f"! GitHub API PUT {path}: not written after 3 tries")
     return False
 
 def _smart_names():
