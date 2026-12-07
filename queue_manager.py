@@ -835,6 +835,26 @@ def tap_row(g, sleep, section, words=None, match=None, prefer_idle=False):
     img = open_panel(g, sleep)
     if img is None:
         return False
+    h = img.shape[0]
+
+    def _want(r):
+        if r["section"] != section:
+            return False
+        if words and not any(w in norm(r["name"]) for w in words):
+            return False
+        if match and not match(r):
+            return False
+        if prefer_idle and state_of(r["status"])[0] == "busy":
+            return False
+        return True
+    try:                                     # v684: the row is usually on the first page (Unit Training is at the top) -
+        r0 = next((r for r in parse_lines(ocr_panel(img))[0] if _want(r)), None)   # tap it without the 3 drags up
+        if r0:                               # (each call dragged the list 3 times: 12+ drags per training try, 7 Dec)
+            g.click_rel(0.08, r0["y"] / h); sleep(3)
+            log(f"    queue_manager: tapped '{r0['name']}' ({section})")
+            return True
+    except Exception:
+        pass
     for _ in range(3):
         _scroll(g, sleep, up=True)
     img = g.screenshot()
@@ -1196,9 +1216,18 @@ def press_row_action(g, sleep, section, match=None, words=None):
     if not tap_row(g, sleep, section, words=words, match=match):
         return False
     spot = None
-    for _w in range(4):                      # v246: wait for the slow camera; the glowing button appears when it stops
+    selected = False
+    for _w in range(5):                      # v246: wait for the slow camera; the glowing button appears when it stops
         sleep(1.5)
         img = g.screenshot()
+        if _w == 2 and not selected and not big_menu_row(img) and not menu_buttons(g, img):
+            # v684 (Crownss, 7 Dec): the row tap only moved the camera - the building was not selected, no buttons.
+            # The old blind tap below then hit the building (or the kingdom-history scroll beside it) and the window
+            # never opened: 2-3 full tries (panel, drags, tap) per troop. Select the building in the centre once.
+            selected = True
+            g.click_rel(0.50, 0.46)
+            log("    queue_manager: no menu under the building - tapping the building to select it")
+            continue
         big = big_menu_row(img) if _w >= 1 else None
         if big:
             # v667 (Crownss, 7 Dec): with the city camera close, a selected building's buttons are about twice their
@@ -1210,6 +1239,8 @@ def press_row_action(g, sleep, section, match=None, words=None):
                 f"at {spot[0]:.3f},{spot[1]:.3f}")
             break
         spot = glowing_button(g, img)
+        if spot and not (selected or menu_buttons(g, img)):   # v684: an orange glow with no menu under the building is
+            spot = None                                         # its wood / a bubble, not a lit button
         if spot:
             break
     if not spot:                             # v444: no glowing ring (HJDF: Info / Upgrade / Train, none lit) - the old
@@ -1217,6 +1248,9 @@ def press_row_action(g, sleep, section, match=None, words=None):
         if btns:
             spot = btns[-1]
             log(f"    queue_manager: no glowing button - pressing the right-most of {len(btns)} menu button(s)")
+    if not spot and not selected:            # v684: no menu and the building was never selected - no blind tap
+        log("    queue_manager: no menu under the building - nothing pressed")
+        return False
     spot = spot or rel(g, 35, BTN_DY, img)
     g.click_rel(*spot)
     sleep(2.5)

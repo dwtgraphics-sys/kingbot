@@ -758,8 +758,10 @@ def run(g, sleep, mode="default",
                 continue
             notes.append(f"finished the running batch with {sum(sp['used'].values())} speedup(s)")
             sleep(2.0)
-        qm.collect_trained(g, sleep)
-        if r["state"] == "done" or DONE_NOW.pop(unit, False):
+        got = qm.collect_trained(g, sleep)
+        if (r["state"] == "done" or DONE_NOW.pop(unit, False)) and not got:
+            # v684: a bubble was just tapped above - the troops are in. The row tap that looked for the bubble again
+            # only moved the camera ("bubble was not seen", 4 times on 7 Dec) - skipped then.
             _collect_done(g, sleep, unit)
         res, text = _train_one(g, sleep, unit, mode, tier, units, upgrade, use_res_items)
         smart.recover_screen(g)
