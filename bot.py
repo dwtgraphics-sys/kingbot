@@ -2566,8 +2566,9 @@ def one_round(settings):
         if not t.get("enabled", True):
             continue
         name = t["routine"]
-        if qm_on and name in QM_REPLACED:
-            continue
+        if qm_on and name in QM_REPLACED and not (name in ("train", "train_troops") and ("mode" in t or "inf_on" in t)):
+            continue                                         # v660: the new Train Troops task is its own task (v574) -
+                                                             # it was skipped here in every round and never trained
         if name in FIELD_TASKS and conduct_hold(settings):     # GUIDE-13: conduct score below 61
             continue
         try:                                                 # v137: dashboard read requests between activities

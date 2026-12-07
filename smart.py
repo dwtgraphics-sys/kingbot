@@ -4506,6 +4506,7 @@ def events(g, sleep, max_tabs=8, max_claims=20):
     for _tab in range(int(max_tabs)):
         img = g.screenshot()
         cv2.imwrite(os.path.join(BASE, "claude_out", "events_hub.png"), img)
+        send_debug_frame("events_hub%d" % _tab, img, gap=0)
         # v647: on a 4:3 game window (946x710, vps-04-c001) the hub is a centred window and the tab dots stand at
         # x 0.377 - just outside the old box (to 0.36), so no tab was opened and a ready CLAIM stayed (5 Dec).
         dots = [d for d in _red_badges(img, 0.02, 0.392, 0.12, 0.95) if (round(d[0], 2), round(d[1], 2)) not in seen]
@@ -4514,6 +4515,7 @@ def events(g, sleep, max_tabs=8, max_claims=20):
         dx, dy = dots[0]
         seen.add((round(dx, 2), round(dy, 2)))
         g.click_rel(max(0.05, dx - 0.08), dy + 0.02); sleep(2.5)        # the tab row under the dot
+        send_debug_frame("events_tab%d" % _tab, g.screenshot(), gap=0)
         for _ in range(int(max_claims)):
             if close_gem_dialogs(g):
                 log("  ! events: a gem window opened - answered NO, stopping")
@@ -6733,6 +6735,7 @@ def tavern_legendary(g, sleep):
         cv2.imwrite(os.path.join(BASE, "claude_out", "legendary_last.png"), img)
     except Exception:
         pass
+    send_debug_frame("legendary_page", img, gap=0)
     btn = _blue_buttons(img, 0.70, 0.93)                     # blue = free; orange = keys (never)
     if btn:
         g.click_rel(*btn[0]); sleep(4)
