@@ -453,6 +453,9 @@ def cancel_exit_notice(g, img):
     return True
 
 
+LEAVE_GARRISON_OK = [False]      # v696: set by flag_credit while it calls its army home
+
+
 def close_gem_dialogs(g=None):
     """SAFETY: if a window asking to spend gems is open, press NO. Returns True if such a window was seen."""
     g = g or CURRENT_GAME[0]
@@ -513,6 +516,13 @@ def close_gem_dialogs(g=None):
             hh, ww = img.shape[:2]                           # bot inside for ever (BACK -> NO -> BACK ...). Only this
             body = " ".join(_sm._ocr_lines(img[int(0.36 * hh):int(0.58 * hh), int(0.30 * ww):int(0.70 * ww)],   # sentence gets YES.
                                            "notice_body.png", scale=2.0)).lower()
+            if LEAVE_GARRISON_OK[0] and _re.search(r"leave\s*the\s*garrison", body) and "gem" not in body:
+                # v696: 'Your troop is the garrison captain ... leave the garrison? YES / NO' - no gems. Only when the
+                # flag-credit recall asked for it (the army is called home on purpose) it gets YES; else NO as before.
+                yes = (no[0][0] - 0.183, no[0][1])
+                log("  notice 'leave the garrison?' - pressing YES (the army is called home on purpose)")
+                g._click_absolute(*yes); time.sleep(2.0)
+                continue
             if _re.search(r"quit\s+current\s+mission", body):
                 yes = (no[0][0] - 0.183, no[0][1])
                 log("  notice 'Quit current mission?' - pressing YES (leaving the battle screen)")

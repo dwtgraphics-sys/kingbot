@@ -219,6 +219,8 @@ def _recall_by_list(g, sleep):
         hits = [h for h in hits if 0.60 < h[0] < 0.85 and 0.25 < h[1] < 0.85]
         if not hits:
             break
+        import common
+        common.LEAVE_GARRISON_OK[0] = True
         g.click_rel(*hits[0]); sleep(1.2)
         q = g.screenshot()
         smart.send_debug_frame("fc_recall_q%d" % (n + 1), q, gap=0)   # v693: what opens after Return
@@ -228,19 +230,17 @@ def _recall_by_list(g, sleep):
             bx = []
         words = " ".join(b_[4] for b_ in bx)[:200]
         log(f"  flag_credit: Return pressed in the Troops list - the screen reads: {words}")
-        low = words.lower()
-        if "garrison" in low and "leave" in low and "gem" not in low:
-            # v694 (W85, 7 Dec 20:59): 'Your troop is the garrison captain ... Do you still want to leave the
-            # garrison? YES / NO' - a plain question, no gems. YES lets the army go home.
-            yes = next((b_ for b_ in bx if b_[4].strip().lower() == "yes"), None)
-            hh, ww = q.shape[:2]
-            spot = (((yes[0] + yes[2]) / 2) / ww, ((yes[1] + yes[3]) / 2) / hh) if yes else (0.405, 0.607)
-            g.click_rel(*spot); sleep(2.0)
-            log(f"  flag_credit: 'leave the garrison?' answered YES at {spot[0]:.3f},{spot[1]:.3f}")
-            smart.send_debug_frame("fc_recall_yes", g.screenshot(), gap=0)
+        # v696: 'Your troop is the garrison captain ... leave the garrison? YES / NO' (no gems) is answered YES by
+        # the safety check below while LEAVE_GARRISON_OK is set (it pressed NO before the bot could press YES).
         n += 1
         from common import close_gem_dialogs
-        if close_gem_dialogs(g):
+        gem = close_gem_dialogs(g)
+        common.LEAVE_GARRISON_OK[0] = False
+        sleep(1.5)
+        if not (g.find_image("btn_troops_return", 0.80, find_all=True, img=g.screenshot()) or []):
+            log("  flag_credit: the army left the garrison and is going home")
+            break
+        if gem:
             # 7 Dec 20:54: Return on a garrison opened a gem window (answered NO, nothing spent); pressing it again
             # five more times only opened it again. No gems are ever spent: stop here.
             log("  ! flag_credit: calling the army home asks for gems - answered NO; the army stays")
