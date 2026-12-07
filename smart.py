@@ -10452,3 +10452,44 @@ def wounded_icon(img):
         if ring.size and ring.mean() / 255.0 >= 0.30:
             return (x0 + cx) / W, (y0 + cy) / H
     return None
+
+
+def heal_wounded(g, sleep, **_):
+    """v652 (owner): tap the wounded cross next to VIP -> the hospital's heal window -> the blue HEAL (with resources).
+    Never INSTANT, never gems. Frames heal_icon / heal_after go to the outbox."""
+    from common import close_gem_dialogs
+    recover_screen(g); sleep(1)
+    img = g.screenshot()
+    pt = wounded_icon(img)
+    if not pt:
+        log("  - heal_wounded: no wounded cross next to VIP")
+        return True
+    g.click_rel(*pt); sleep(3)
+    img = g.screenshot()
+    send_debug_frame("heal_icon", img, gap=0)
+    H, W = img.shape[:2]
+    boxes = _ocr_boxes(img, "heal_win.png", 1.5)
+    log("  heal_wounded: words " + " | ".join(str(b[4])[:16] for b in boxes[:25]))
+    btn = None
+    for b in boxes:
+        t = str(b[4]).strip().lower()
+        if t in ("heal", "heal all") or (t.startswith("heal") and "instant" not in t and len(t) <= 9):
+            cx, cy = (b[0] + b[2]) / 2.0 / W, (b[1] + b[3]) / 2.0 / H
+            if cy > 0.55:                                    # the action button sits low in the window
+                btn = (cx, cy)
+    if not btn:
+        log("  ! heal_wounded: the HEAL button was not read (frame heal_icon)")
+        recover_screen(g)
+        return "retry"
+    g.click_rel(*btn); sleep(3)
+    if close_gem_dialogs(g):
+        log("  ! heal_wounded: the game asked for gems - answered NO")
+        recover_screen(g)
+        return True
+    send_debug_frame("heal_after", g.screenshot(), gap=0)
+    log(f"  heal_wounded: HEAL pressed at {btn[0]:.3f},{btn[1]:.3f}")
+    recover_screen(g)
+    return True
+
+
+SMART["heal_wounded"] = heal_wounded
