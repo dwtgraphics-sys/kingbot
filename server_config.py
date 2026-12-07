@@ -212,3 +212,41 @@ def path(kind):
         _log(f"! SAFETY: servers/index.json gives this server ({sid}) the {kind} path '{str(p)[:80]}' - that is "
              f"outside its own folder; using {canon}")
     return canon
+
+
+_SUB = {"at": 0.0, "data": None}
+SUB_CACHE = os.path.join(BASE, "subscription_cache.json")
+
+
+def subscription():
+    """v709 (owner, 8 Dec): this server's subscription from kingbot-syn servers/<id>/server.json "client"
+    (start + days) -> {"start": epoch, "end": epoch, "days": n, "frozen": bool} or None (no subscription set).
+    Read with the server's token, kept 6 h (and on disk when GitHub cannot be reached)."""
+    if _SUB["data"] is not None and time.time() - _SUB["at"] < 6 * 3600:
+        return _SUB["data"] or None
+    sid, got = server_id(), None
+    try:
+        tok = _token()
+        if not tok:
+            raise RuntimeError("no token")
+        url = f"https://api.github.com/repos/{OWNER}/{REPO}/contents/servers/{sid}/server.json?t={int(time.time())}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Kingbot-VPS", "Authorization": f"Bearer {tok}",
+                                                   "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=12) as r:
+            meta = json.loads(r.read().decode("utf-8"))
+        c = (json.loads(base64.b64decode(meta["content"]).decode("utf-8-sig")) or {}).get("client") or {}
+        import datetime
+        st = datetime.datetime.strptime(str(c.get("start", ""))[:10], "%Y-%m-%d").replace(tzinfo=datetime.timezone.utc).timestamp()
+        days = int(c.get("days") or 0)
+        got = {"start": st, "end": st + days * 86400, "days": days, "frozen": bool(c.get("frozen"))} if days > 0 else {}
+        try:
+            json.dump(got, open(SUB_CACHE, "w", encoding="utf-8"))
+        except Exception:
+            pass
+    except Exception:
+        try:
+            got = json.load(open(SUB_CACHE, encoding="utf-8"))
+        except Exception:
+            got = {}
+    _SUB.update(at=time.time(), data=got)
+    return got or None

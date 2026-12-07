@@ -6469,12 +6469,41 @@ def commanders_age_days(who=None):
     return (time.time() - float(ts)) / 86400
 
 
+def commanders_due(who=None):
+    """v709 (owner, 8 Dec): commanders are kept for the subscription. Read automatically only when this character
+    has none kept, or the subscription was renewed after the last read (a new period started); without a
+    subscription date, after 30 days. The dashboard button reads at any time and changes nothing of this."""
+    age = commanders_age_days(who)
+    if age is None:
+        return True, "none kept for this character"
+    read_at = time.time() - age * 86400
+    try:
+        import server_config
+        sub = server_config.subscription()
+    except Exception:
+        sub = None
+    if sub:
+        if read_at < sub["start"] <= time.time():
+            return True, "the subscription was renewed after the last read"
+        return False, f"kept for the subscription (read {age:.0f} day(s) ago)"
+    if age >= COMMANDERS_KEEP_DAYS:
+        return True, f"{age:.0f} days old"
+    return False, f"kept from {age:.0f} day(s) ago"
+
+
 def read_commanders_auto(g, sleep):
-    """v708 (owner, 8 Dec): commanders are read once and kept 30 days per character; the dashboard button
-    «قراءة القادة» reads them again at any time. Automatic reading only when none are kept or they are 30 days old."""
+    """v708/v709: commanders read once and kept for the subscription (commanders_due); button reads any time."""
+    due, why = commanders_due()
+    if not due:
+        log(f"  - read_commanders: {why} - read again only on request from the dashboard")
+        return True
+    log(f"  read_commanders: {why} - reading them")
+    return read_commanders(g, sleep)
+
+
+def _old_read_commanders_auto(g, sleep):
     age = commanders_age_days()
     if age is not None and age < COMMANDERS_KEEP_DAYS:
-        log(f"  - read_commanders: kept from {age:.0f} day(s) ago (renewed after {COMMANDERS_KEEP_DAYS} days or on request)")
         return True
     log("  read_commanders: " + ("none kept for this character" if age is None else f"{age:.0f} days old") + " - reading them")
     return read_commanders(g, sleep)

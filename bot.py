@@ -2147,9 +2147,9 @@ def _refresh_after_switch():
         # turn after 00:00 UTC. The day mark is per character (daily_key), the result goes to the day table.
         _cday = datetime.datetime.utcnow().strftime("%Y-%m-%d")
         try:
-            _cage = smart.commanders_age_days(name)                      # v708: once, kept 30 days
-            if _cage is not None and _cage < smart.COMMANDERS_KEEP_DAYS:
-                log(f"  commanders: kept from {_cage:.0f} day(s) ago - not read again (dashboard button reads on request)")
+            _cdue, _cwhy = smart.commanders_due(name)                    # v709: kept for the subscription
+            if not _cdue:
+                log(f"  commanders: {_cwhy} - not read again (dashboard button reads on request)")
             elif st.get(daily_key("read_commanders")) == _cday:
                 log("  commanders: already tried today for this character")
             else:
