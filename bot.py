@@ -3208,6 +3208,13 @@ def main():
             except Exception:
                 pass
             log(f"Round started (settings from {source}).")
+            try:                                             # v685: back from the zoomed-out waiting view
+                if smart.PARKED[0] and find_window():
+                    smart.unpark_view(Game(), sleep)
+            except (Stop, NewSettings, SystemExit, pyautogui.FailSafeException):
+                raise
+            except Exception:
+                pass
             _daycheck()
             try:
                 city_growth_care(settings)                    # v514: City Hall level, buildings list, new buildings
@@ -3296,6 +3303,14 @@ def main():
                     mins = min(mins, max(1.0, (rt - time.time()) / 60 + 0.2))
             nxt = datetime.datetime.now().astimezone() + datetime.timedelta(minutes=mins)
             log(f"Round finished. Next round at {nxt:%H:%M}.")
+            if mins >= 3 and settings.get("park_on_map", True):   # v685 (owner): wait on the zoomed-out map
+                try:
+                    if find_window():
+                        smart.park_view(Game(), sleep)
+                except (Stop, NewSettings, SystemExit, pyautogui.FailSafeException):
+                    raise
+                except Exception:
+                    pass
             idle(mins * 60 + random.uniform(0, 30), state="waiting",
                  next_round=nxt.isoformat(timespec="seconds"),
                  last_round=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))

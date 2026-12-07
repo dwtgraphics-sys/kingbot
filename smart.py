@@ -7723,6 +7723,8 @@ def ensure_screen(g, sleep, target, tries=3):
 
     Returns the screen name that is showing at the end.
     """
+    if PARKED[0]:                                            # v685: a task started from the waiting view (dashboard action,
+        unpark_view(g, sleep)                                # army back ...) - the normal zoom first
     screen = what_screen(g)
     if screen == target:
         return screen
@@ -7760,6 +7762,46 @@ def ensure_screen(g, sleep, target, tries=3):
             return screen
     log(f"  screen: still {screen} (wanted {target})")
     return screen
+
+
+PARKED = [False]
+
+
+def park_view(g, sleep):
+    """v685 (owner, 7 Dec): between rounds the game waits on the map, zoomed out (the kingdom view): nothing in the
+    city can be opened by a stray tap and the next round starts from one known picture. unpark_view() undoes it."""
+    try:
+        if ensure_screen(g, sleep, "map") != "map":
+            return False
+        try:
+            g.focus()
+        except Exception:
+            pass
+        sx, sy = g.to_screen(0.5, 0.5)
+        pyautogui.moveTo(sx - 15, sy); sleep(0.2)
+        pyautogui.moveTo(sx, sy); sleep(0.3)
+        for _ in range(12):
+            pyautogui.scroll(-5 * 120); sleep(0.35)
+        PARKED[0] = True
+        log("  waiting on the map, zoomed out (no stray tap can open a building)")
+        return True
+    except Exception as e:
+        log(f"  (park on the map failed: {e!r})")
+        return False
+
+
+def unpark_view(g, sleep):
+    """v685: back from the zoomed-out map - Space into the city gives the normal zoom again (seen on 5 Dec:
+    scrolling back in does not)."""
+    if not PARKED[0]:
+        return
+    PARKED[0] = False
+    try:
+        if _on_map(g):
+            press_key("space"); sleep(5)
+            log("  round start: from the zoomed-out map into the city (normal zoom again)")
+    except Exception as e:
+        log(f"  (unpark failed: {e!r})")
 
 
 def goto_map(g, sleep, label=""):
@@ -10455,12 +10497,17 @@ def read_marches(g, sleep):
     n, mx = _march_count(img)
     icons0 = _march_icons(img)                               # v385: the cards where they really are
     if n is None:
+        # v685 (owner, 7 Dec): no counter and no army card = no army out (the game hides the column then). The old
+        # guess counted 5 "armies" from the colours of the empty map edge, tapped each of them blind (a Teleport /
+        # Unoccupied tile opened) and the dashboard showed 5 invented armies (2 "going to attack" under the conduct
+        # guard). Nothing is guessed any more.
         n = len(icons0) if icons0 else 0
-        if not n:
-            while n < 5 and _march_status(img, n) != "march":
-                n += 1
     out = []
+    misses = 0
     for k in range(int(n or 0)):
+        if misses >= 2:                                      # v685: two taps that opened no army - the rest are not armies
+            log(f"    read_marches: 2 cards opened no army - the other {int(n) - k} not tapped")
+            break
         img = g.screenshot()
         cy = (icons0[k][0] - 0.026) if k < len(icons0) else MARCH_Y0 + MARCH_DY * k
         st = _march_status(img, k)
@@ -10560,7 +10607,15 @@ def read_marches(g, sleep):
                 names.append(cn)
         if names:
             a["commanders"] = names[:2]
-        else:
+        # v685: an army is kept only when its tap showed an army (a gathered tile, troops or a commander).
+        # An empty tile ("Unoccupied", "Teleport") or nothing means the icon was not an army card.
+        if not (a.get("mission") == "gather" or a.get("troops") or names):
+            misses += 1
+            log(f"    march {k + 1}: no army behind this card - not counted")
+            recover_screen(g); sleep(1)
+            continue
+        misses = 0
+        if not names:
             task = ("gathering_" + a["kind"]) if a.get("kind") in ("food", "wood", "stone", "gold") else \
                    ("rallies" if a.get("mission") == "rally" else "barbarians" if a.get("mission") == "barbarians" else "")
             c1, c2 = _preset(task) if task else ("", "")
