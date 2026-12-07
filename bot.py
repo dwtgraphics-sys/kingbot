@@ -2546,6 +2546,7 @@ def one_round(settings):
     except Exception as e:
         log(f"  daily limits not read ({e!r})")
     health_link.publish()
+    smart.conduct_publish()                                  # v671: the dashboard keeps the last Conduct reading
     tasks = day_order(tasks, settings)                       # v331: each day of the week its own order
     tasks = march_priority(tasks, settings.get("march_control") or {})   # TASK-06
     tasks = ready_order(tasks)                               # v624: what the game has ready goes first

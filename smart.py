@@ -8981,11 +8981,32 @@ def conduct_info():
     g = (load_json(CONDUCT_GUARD_FILE, {}) or {}).get(conduct_char()) or {}
     import time as _t
     hold = float(g.get("field_until") or 0)
-    return {"conduct_score": c.get("score"), "last_delta": c.get("last_delta"),
+    sc = c.get("score")
+    # v671: 'score' / 'value' / 'read_at' are what the dashboard shows. Since v614 this record replaced the reading
+    # without them, so the dashboard showed no Conduct score at all; a profile read or a restart also dropped it.
+    return {"score": sc, "value": sc,
+            "read_at": _t.strftime("%Y-%m-%d %H:%M", _t.localtime(float(c["at"]))) if c.get("at") else None,
+            "zone": ("" if sc is None else "at_risk" if sc < 40 else "questionable" if sc < 60 else "good" if sc < 80
+                     else "excellent"),
+            "conduct_score": sc, "last_delta": c.get("last_delta"),
             "last_deduction_utc": c.get("last_deduction_utc"), "last_gain_utc": c.get("last_gain_utc"),
             "penalty_tier": conduct_tier(c.get("score")) if c.get("score") is not None else "unknown",
             "conduct_guard_state": "field_hold" if hold > _t.time() else "normal",
             "field_hold_until_utc": _t.strftime("%Y-%m-%d %H:%M", _t.gmtime(hold)) if hold > _t.time() else None}
+
+
+def conduct_publish():
+    """v671: the active character's last Conduct reading goes to the dashboard in every round (it was lost at each
+    restart, character switch and profile read until the next reading, up to 90 minutes later)."""
+    try:
+        import control
+        info = conduct_info()
+        if info.get("score") is None:
+            return
+        control.CITY["conduct"] = info
+        control.CITY.setdefault("profile", {})["conduct"] = info["score"]
+    except Exception as e:
+        log(f"  conduct: not published ({e!r})")
 
 
 CONDUCT_GUARD_FILE = os.path.join(BASE, "conduct_guard.json")
