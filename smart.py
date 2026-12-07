@@ -10426,3 +10426,29 @@ def marker_probe(g, sleep, **kw):
 
 
 SMART["marker_probe"] = marker_probe
+
+
+def wounded_icon(img):
+    """v650 (owner, 7 Dec): the small orange square with a white cross next to VIP (top left) = wounded troops waiting
+    in the hospital. Found by its white cross with orange all round it. -> (x, y) screen fractions, or None."""
+    import cv2
+    H, W = img.shape[:2]
+    x0, x1, y0, y1 = int(0.10 * W), int(0.24 * W), int(0.012 * H), int(0.08 * H)
+    hsv = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    white = cv2.inRange(hsv, (0, 0, 210), (180, 90, 255))
+    orange = cv2.inRange(hsv, (12, 140, 120), (34, 255, 255))
+    n, _, st, cen = cv2.connectedComponentsWithStats(white)
+    side = 0.020 * W                                         # the icon is ~19 px wide at 946
+    for k in range(1, n):
+        x, y, w, h, a = st[k]
+        if not (0.30 * side <= w <= 0.85 * side and 0.30 * side <= h <= 0.85 * side and 0.7 <= w / max(1, h) <= 1.4):
+            continue
+        fill = a / float(w * h)
+        if not 0.35 <= fill <= 0.80:                         # a cross, not a solid block
+            continue
+        cx, cy = int(cen[k][0]), int(cen[k][1])
+        r = int(0.55 * side)
+        ring = orange[max(0, cy - r):cy + r + 1, max(0, cx - r):cx + r + 1]
+        if ring.size and ring.mean() / 255.0 >= 0.30:
+            return (x0 + cx) / W, (y0 + cy) / H
+    return None

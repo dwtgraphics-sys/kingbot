@@ -288,6 +288,7 @@ def in_daily_pause(settings=None):
     return False
 
 
+HEAL_SEEN = [0.0]           # v650: last time the wounded cross was acted on
 PAUSE_CLOSED = [None]          # v642: the break window in which the game was already closed
 
 
@@ -2524,6 +2525,17 @@ def one_round(settings):
     tasks = queue_tasks(tasks)                               # v197: one Queue Overview task
     tasks = city.expand(tasks)                               # v616: City Tasks -> its own routines
     health_link.tick()                                       # v617: 24 h without a reading -> SAFE_MODE
+    try:                                                     # v650 (owner): wounded waiting -> heal now
+        if time.time() - HEAL_SEEN[0] > 900:
+            _wi = smart.wounded_icon(g.screenshot())
+            if _wi:
+                HEAL_SEEN[0] = time.time()
+                log(f"Wounded troops in the hospital (the cross next to VIP at {_wi[0]:.3f},{_wi[1]:.3f}) - healing now")
+                queue_manager.scan(g, sleep, force=True)
+                queue_manager.run(g, sleep, train=False, heal=True, build=False, research=False, donate=False,
+                                  materials=False, scout=False)
+    except Exception as e:
+        log(f"  heal check failed ({e!r})")
     health_link.set_task_caps(tasks)                         # v626: each task's daily limit per character
     try:
         import daily_counts
