@@ -174,6 +174,22 @@ def press_launcher_start():
         activate(hwnd)
     except Exception as e:
         log(f"  (launcher uncover failed: {e!r})")
+    try:
+        # v677 (7 Dec): 'UPDATE NOTICE - a new version of the Launcher has been downloaded. Reset and update?' lay over
+        # START: START was pressed under it for two hours and the game never opened. The notice is answered CANCEL
+        # (the launcher is left as it is) and START is pressed after it.
+        import pyautogui, numpy as np
+        shot = np.array(pyautogui.screenshot(region=(g.x, g.y, g.w, g.h))).astype(int)      # RGB
+        def _mean(u, v, d=0.02):
+            c = shot[int((v - d) * g.h):int((v + d) * g.h), int((u - d) * g.w):int((u + d) * g.w)]
+            return c.reshape(-1, 3).mean(axis=0)
+        cf, wh = _mean(0.438, 0.623, 0.012), _mean(0.52, 0.50)
+        if cf[2] > cf[0] + 35 and cf[2] > 110 and wh.min() > 235:
+            log("  launcher: an update notice lies over START - answering CANCEL, then START")
+            g._click_absolute(0.575, 0.623)
+            time.sleep(2)
+    except Exception as e:
+        log(f"  (launcher notice check failed: {e!r})")
     ok = g._click_absolute(0.905, 0.835)
     log(f"Launcher START pressed: {ok}")
     return True
