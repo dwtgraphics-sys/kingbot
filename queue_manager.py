@@ -26,7 +26,7 @@ from common import log
 
 SECTIONS = (                       # (key, words that start the header)
     ("train", ("unit training",)),
-    ("heal", ("unit healing",)),
+    ("heal", ("unit healing", "unit heating", "unit healng", "unit heal")),   # v653: OCR read 'Unit Heating' (Crownss)
     ("build", ("building queues",)),
     ("research", ("tech research",)),
     ("donate", ("alliance donations", "alliance donation")),

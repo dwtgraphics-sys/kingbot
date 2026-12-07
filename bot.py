@@ -2534,8 +2534,9 @@ def one_round(settings):
             if _wi:
                 HEAL_SEEN[0] = time.time()
                 log(f"Wounded troops in the hospital (the cross next to VIP at {_wi[0]:.3f},{_wi[1]:.3f}) - healing now")
-                smart.heal_wounded(g, sleep)                 # v652: straight from the cross (the Queue Overview
-                                                             # of a small city has no Unit Healing row)
+                queue_manager.scan(g, sleep, force=True)     # v653: the Unit Healing row -> hospital -> HEAL
+                queue_manager.run(g, sleep, train=False, heal=True, build=False, research=False, donate=False,
+                                  materials=False, scout=False)
     except Exception as e:
         log(f"  heal check failed ({e!r})")
     health_link.set_task_caps(tasks)                         # v626: each task's daily limit per character
