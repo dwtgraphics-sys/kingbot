@@ -1428,8 +1428,12 @@ def _ally_open(g, sleep):
 
 def _ally_close(g, sleep):
     """Close the window on top (its X), then whatever else is left."""
-    x = g.find_image("btn_x", 0.8) or g.find_image("btn_x2", 0.8)
-    if x:
+    # v714 (vps-04, 7-8 Dec): gifts / technology open a page ON the alliance window - one X left the alliance window
+    # for the general recovery ("a window was left open - pressing X" 21+8 times). Each layer's own X, up to 3.
+    for _ in range(3):
+        x = g.find_image("btn_x", 0.8) or g.find_image("btn_x2", 0.8)
+        if not x:
+            break
         g.click_rel(*x[0]); sleep(1.5)
     recover_screen(g)
 
@@ -1494,7 +1498,7 @@ def alliance_center(g, sleep, gifts=True, territory=True, tech=True):
             log(f"  alliance_center: technology donation done ({r})")
         except Exception as e:
             log(f"  ! alliance_center: technology donation failed: {e!r}")
-        recover_screen(g)
+        _ally_close(g, sleep)                               # v714: its own X marks first (was the general recovery)
     if territory:
         if _ally_open(g, sleep):
             p_ter = _ally_btn(g, "ally_btn_territory", (0.596, 0.530))
@@ -1722,8 +1726,12 @@ def find_element(g, name, img=None, threshold=None, allow_fallback=True):
         log(f"  ui: {name} using the remembered position {fb[0]:.3f},{fb[1]:.3f}")
         return (float(fb[0]), float(fb[1]))
 
-    log(f"  ui: {name} not found")
+    if name not in UI_QUIET_MISS:                            # v714: an absent help button is the normal state
+        log(f"  ui: {name} not found")
     return None
+
+
+UI_QUIET_MISS = {"alliance_help_button"}   # v714 (vps-04: 35 lines in 6 h) - no help to give is not a fault
 
 
 def _text_hits(boxes, vocab, x_off=0, y_off=0):
@@ -2537,8 +2545,14 @@ def read_city_hall(g, sleep):
     _city_reset(g, sleep)
     spot = find_building(g, sleep, "city_hall")
     if not spot:
+        # v714 (vps-04, 7-8 Dec: "City Hall was not found" 38 times in 6 h): the 6-hour rest above was written only by
+        # the grid search, which is off since v702 - so the City Hall was looked for again in every round. Written here.
+        try:
+            _bpos("city_hall", fail=time.time())
+        except Exception:
+            pass
         if not ch_from_survey():                             # v517: a young city - the survey's ribbon has the level
-            log("  ! read_city_hall: the City Hall was not found")
+            log("  ! read_city_hall: the City Hall was not found - next look in 6 hours")
         return True
     x, y = spot
     lv = None
@@ -4806,6 +4820,16 @@ def events(g, sleep, max_tabs=8, max_claims=40):
         pass
     log(f"  events: {claimed} reward(s) claimed, {opened} tab(s) with a red dot opened"
         + (f"; nothing to claim on: {', '.join(quiet[:6])} (GO / BUY are never pressed)" if quiet else ""))
+    # v714 (vps-04, 7-8 Dec): the hub was left for the general recovery, which pressed X, then BACK, then the hub's
+    # X corner (3 steps, 15 times in 6 h). Its X corner (same spot as common.recover_screen, v558) is pressed here.
+    try:
+        from common import screen_is_clear
+        if not screen_is_clear(g):
+            g._click_absolute(0.755, 0.192); sleep(2.5)
+            if screen_is_clear(g):
+                log("  events: Events hub closed (its X)")
+    except Exception:
+        pass
     recover_screen(g)
     return True
 
@@ -6860,8 +6884,16 @@ def _bpos(kind=None, xy=None, fail=None):
 
 def _city_reset(g, sleep):
     """Same camera every time: city -> map -> city (the game re-centres the city view)."""
-    if not _in_city(g):
-        recover_screen(g)
+    # v714 (vps-04, 7-8 Dec): a panel left open (alliance, events, profile) still looks like the city, so Space was
+    # refused ("SAFETY: a panel is open, Space was not pressed" 9 times), the camera was not reset and the tavern /
+    # City Hall pictures were missed. The panel is closed first.
+    try:
+        from common import screen_is_clear
+        if not _in_city(g) or not screen_is_clear(g):
+            recover_screen(g)
+    except Exception:
+        if not _in_city(g):
+            recover_screen(g)
     if _in_city(g):
         press_key("space"); sleep(4)
     press_key("space"); sleep(5)
@@ -7411,9 +7443,19 @@ def sunset_canyon(g, sleep, max_battles=7):
         if sk:
             g.click_rel(*sk[0]); sleep(1)                    # tick Skip Battle
         ok = g.find_image("canyon_ok", 0.8)
+        for _w in range(3):                                  # v714 (vps-04, 4 times 7-8 Dec): the line-up screen can
+            if ok:                                           # take longer than 5 s - look again before giving up
+                break
+            sleep(2)
+            ok = g.find_image("canyon_ok", 0.8) or g.find_image("canyon_ok", 0.72)
         if not ok:
             log("  ! sunset_canyon: the battle OK button was not found")
-            cv2.imwrite(os.path.join(BASE, "claude_out", "canyon_err.png"), g.screenshot())
+            _err = g.screenshot()
+            cv2.imwrite(os.path.join(BASE, "claude_out", "canyon_err.png"), _err)
+            try:                                             # v714: its picture for the reader (every 3 h at most)
+                send_debug_frame("canyon_nook", _err, gap=3 * 3600)
+            except Exception:
+                pass
             break
         g.click_rel(*ok[0]); sleep(8)                        # battle (skipped)
         fought += 1
@@ -9155,13 +9197,27 @@ def read_conduct(g, sleep):
         m = re.search(r"(no restrictions?|restricted[^|]*|restriction[^|]*)", raw, re.I)
         restrict = m.group(1).strip()[:60] if m else ""
     finally:
+        # v714 (vps-04, 7-8 Dec): Conduct popup + Settings + profile are three layers; one X here left two of them for
+        # the general recovery (X, X, profile X - 12 + 6 times in 6 h). Each layer's own X, top-most first, up to 3.
+        closed = False
         try:
-            hits = [p for p in (g.find_image("btn_x", 0.75, find_all=True) or []) if p[1] < 0.35]
-            if hits:
+            for _ in range(3):
+                hits = [p for p in ((g.find_image("btn_x", 0.75, find_all=True) or [])
+                                    + (g.find_image("btn_x2", 0.8, find_all=True) or [])) if p[1] < 0.35]
+                if not hits:
+                    break
                 g.click_rel(*sorted(hits, key=lambda p: -p[0])[0]); sleep(2)
+                closed = True
         except Exception:
             pass
-        _close_settings(g); sleep(2)
+        if not closed:
+            _close_settings(g); sleep(2)
+        try:
+            from common import profile_panel_open
+            if profile_panel_open(g.screenshot()):
+                g._click_absolute(0.271, 0.025); sleep(1.5)  # the profile's X (same spot as common.recover_screen)
+        except Exception:
+            pass
         recover_screen(g)
     if score is None:
         log("    ! conduct: the score could not be read")
@@ -10633,6 +10689,8 @@ def marches_auto(g, sleep):
 
 
 MARCH_GUARD_READ = {}
+MARCH_COUNTER_ON_MAP = set()     # v714: characters whose march counter shows only on the map (W85, v404)
+MARCH_ZERO_MAPREAD = {}          # v714: character -> time the map was last read with no army out
 
 
 def read_marches(g, sleep):
@@ -10668,11 +10726,28 @@ def read_marches(g, sleep):
         lst = None
         log(f"  ! troops list failed: {e!r}")
         recover_screen(g)
+    # v714 (vps-04, 7-8 Dec: "march counter (X/5) not found" 22 times): the game shows no counter while no army is out,
+    # yet the map was opened every time to look again. No counter in the city + 0 armies at the last read (< 2 h ago)
+    # = still 0; the map is opened only for a character whose counter was seen on the map before (W85, v404).
+    try:
+        import troops as _tr2
+        _summ = control.CITY.get("deployed_marches_summary") or {}
+        _key = _char_key()
+        if (lst is None and _tr2.NO_BUTTON[0] and _summ.get("active") == 0 and _key not in MARCH_COUNTER_ON_MAP
+                and _t.time() - MARCH_ZERO_MAPREAD.get(_key, 0) < 2 * 3600):
+            log("  - read_marches: no march counter in the city and 0 armies at the last read - map not opened")
+            lst = []
+    except Exception:
+        pass
     if lst is None:                                          # v404: W85's city view shows no army cards - the list
         try:                                                 # button is on the map; try there before the old reader
             if goto_map(g, sleep, "read_marches"):
                 sleep(1.5)
                 lst = troops.read_troops(g, sleep)
+                if lst is not None and not troops.NO_BUTTON[0]:     # v714: this character's counter shows on the map
+                    MARCH_COUNTER_ON_MAP.add(_char_key())
+                elif not lst:                                       # v714: looked on the map too - nothing out
+                    MARCH_ZERO_MAPREAD[_char_key()] = _t.time()
         except Exception as e:
             log(f"  ! troops list (map) failed: {e!r}")
             recover_screen(g)

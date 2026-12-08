@@ -355,11 +355,36 @@ def help_watch():
 
 TAVERN_WATCH = [0]
 TAVERN_WATCH_REST = [0.0, 0]      # v704: (rest until, failures in a row) after "the tavern did not open"
+# v714 (vps-04, 7 Dec 23:07-00:13): the rest lived only in memory - every update/restart (8 that night) cleared it, so
+# the tavern was tried and failed every ~6 min. Kept per character in state/tavern_rest.json (updates never touch state/).
+TAVERN_REST_FILE = os.path.join(BASE, "state", "tavern_rest.json")
+
+
+def _tavern_rest(save=False):
+    """Load (or save) this character's tavern-watch rest into TAVERN_WATCH_REST."""
+    try:
+        key = smart._char_key() or "?"
+    except Exception:
+        key = "?"
+    try:
+        d = load_json(TAVERN_REST_FILE, {}) or {}
+        if save:
+            d[key] = [float(TAVERN_WATCH_REST[0]), int(TAVERN_WATCH_REST[1])]
+            os.makedirs(os.path.dirname(TAVERN_REST_FILE), exist_ok=True)
+            save_json(TAVERN_REST_FILE, d)
+        else:
+            v = d.get(key) or [0.0, 0]
+            TAVERN_WATCH_REST[0], TAVERN_WATCH_REST[1] = float(v[0]), int(v[1])
+    except Exception:
+        pass
 
 
 def tavern_watch():
     """v79: every ~9 minutes while waiting: open the free tavern chests (silver chest has a short cooldown)."""
-    if time.time() - TAVERN_WATCH[0] < 540 or time.time() < TAVERN_WATCH_REST[0]:
+    if time.time() - TAVERN_WATCH[0] < 540:
+        return
+    _tavern_rest()                                  # v714: this character's rest, kept across restarts
+    if time.time() < TAVERN_WATCH_REST[0]:
         return
     TAVERN_WATCH[0] = time.time()
     d = cur_data()
@@ -375,9 +400,11 @@ def tavern_watch():
                 TAVERN_WATCH_REST[1] += 1
                 rest = min(6 * 3600, 1800 * 2 ** (TAVERN_WATCH_REST[1] - 1))
                 TAVERN_WATCH_REST[0] = time.time() + rest
+                _tavern_rest(save=True)
                 log(f"  tavern watch: the tavern did not open - next look in {rest // 60} min")
-            elif r is True:
-                TAVERN_WATCH_REST[1] = 0
+            elif r is True and TAVERN_WATCH_REST[1]:
+                TAVERN_WATCH_REST[0], TAVERN_WATCH_REST[1] = 0.0, 0
+                _tavern_rest(save=True)
     except Exception as e:
         log(f"! tavern watch failed: {e!r}")
 
