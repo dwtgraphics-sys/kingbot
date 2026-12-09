@@ -478,6 +478,16 @@ def send_email(email, agree=False):
     log("  game login: email typed")
     get, boxes = _look(win, ("get code", "resend", "send code", "get verification"), scrolls=(0, -3, -3))
     if not get:
+        # v715 (vps-04, 9 Dec): a code was asked 35 s earlier; while the game counts down (~60 s) it shows no
+        # "Get Code" - that is not a fault: the first code is on its way. Say so instead of "Get Code not found".
+        ago = time.time() - float(STATE.get("code_t") or 0)
+        cd = next((b for b in boxes if re.fullmatch(r"\(\s*\d{1,3}\s*s?\s*\)|\d{1,3}\s*s", b[4].strip().lower())), None)
+        if ago < 150 or cd:
+            left = max(0, 60 - int(ago)) if ago < 150 else 0
+            set_stage("code_sent", "أُرسل الكود قبل " + (f"{int(ago)} ثانية" if ago < 150 else "قليل") + " إلى " + STATE["email_hint"] +
+                      " — افحص بريدك (والبريد المزعج)." + (f" طلب كود جديد ممكن بعد {left} ثانية." if left else ""))
+            log(f"  game login: no Get Code - the game is counting down after the code asked {int(ago)} s ago; keeping that code")
+            return "done"
         set_stage("need_email", "لم أجد زر Get Code")
         return "failed: Get Code not found"
     if agree:                                                # v275: the game sends no code before the agreement
@@ -495,6 +505,7 @@ def send_email(email, agree=False):
         set_stage("need_email", "رسالة اللعبة: " + err)
         log(f"  game login: the game says {err!r}")
         return "failed: " + err
+    STATE["code_t"] = time.time()                            # v715: when the code was asked (the game's countdown)
     set_stage("code_sent", "أُرسل الكود إلى " + STATE["email_hint"])
     log("  game login: code requested - waiting for the code from the dashboard")
     return "done"
