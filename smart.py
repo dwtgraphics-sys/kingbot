@@ -3558,7 +3558,8 @@ def _res_guard(res, prev):
         if isinstance(pv, (int, float)) and pv > 1_000_000 and isinstance(nv, (int, float)) \
                 and (nv < pv * 0.4 or nv > pv * 2.5):
             rep = _RES_SLIP.setdefault(k, [None, 0])           # v495: the same "slip" 3 times in a row is the truth
-            rep[1] = rep[1] + 1 if rep[0] and 0.85 < nv / max(rep[0], 1) < 1.18 else 1   # (another character's city:
+            same = rep[0] is not None and (nv == rep[0] or (rep[0] and 0.85 < nv / max(rep[0], 1) < 1.18))   # v718: 0 three
+            rep[1] = rep[1] + 1 if same else 1                   # times counts too (new Stone Age account: no gold yet)  (another character's city:
             rep[0] = nv                                          # W85's 89M was kept for IJ21's 1.5M all day, 2 Dec)
             if rep[1] >= 3:
                 log(f"  resources: {k} read as {nv:,} three times (was {pv:,}) - taking the new value")

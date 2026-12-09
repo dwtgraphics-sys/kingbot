@@ -606,6 +606,12 @@ def send_code(code, agree=False):
         if not find_login_window(0):
             set_stage("logged_in", "تم تسجيل الدخول في اللعبة")
             log("  game login: the login window closed - signed in")
+            try:                                             # v718: a login can be another account - never compare its
+                import control, smart                        # resources with the account before (or show those)
+                control.RESOURCES.clear()
+                smart._RES_SLIP.clear()
+            except Exception:
+                pass
             return "done"
         try:
             err = _errors(_ocr(win.shot()))
