@@ -1721,7 +1721,7 @@ def find_element(g, name, img=None, threshold=None, allow_fallback=True):
             log(f"  ui: {name} placed next to {rel} at {point[0]:.3f},{point[1]:.3f}")
             return point
 
-    if allow_fallback and element.get("fallback"):
+    if False and allow_fallback and element.get("fallback"):   # v717 (owner rule: no blind taps) - never a remembered spot
         fb = element["fallback"]
         log(f"  ui: {name} using the remembered position {fb[0]:.3f},{fb[1]:.3f}")
         return (float(fb[0]), float(fb[1]))
