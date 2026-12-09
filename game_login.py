@@ -598,6 +598,7 @@ def send_code(code, agree=False):
     if not start:
         set_stage("code_sent", "لم أجد زر تسجيل الدخول (START / Login Now)")
         return "failed: START / Login Now not found"
+    log(f"  game login: pressing '{start[4][:20]}'")
     win.click_px(*_center(start))
     for _ in range(20):                                      # up to 60 s
         time.sleep(3)
@@ -614,7 +615,13 @@ def send_code(code, agree=False):
             set_stage("code_sent", "رسالة اللعبة: " + err)
             log(f"  game login: the game says {err!r}")
             return "failed: " + err
-    set_stage("code_sent", "نافذة الدخول ما زالت مفتوحة - تأكد من الكود")
+    ago = time.time() - float(STATE.get("code_t") or 0)      # v716 (vps-04, 9 Dec): a code typed 20 min after it was asked
+    if STATE.get("code_t") and ago > 300:
+        set_stage("code_sent", f"لم تقبل اللعبة الكود — طُلب قبل {int(ago // 60)} دقيقة وانتهت صلاحيته غالباً. اضغط «إعادة إرسال الكود» واكتب الكود الجديد خلال دقيقتين.")
+        log(f"  game login: still on the login window - the code was asked {int(ago // 60)} min ago (expired?)")
+    else:
+        set_stage("code_sent", "نافذة الدخول ما زالت مفتوحة - تأكد من الكود")
+        log("  game login: still on the login window after Login Now - the game did not take the code")
     return "failed: still on the login window"
 
 
