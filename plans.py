@@ -13,7 +13,8 @@ TIERS = {
     # v312: light plan - only these routines (gathering, barbarians, alliance flags, free chests + daily rewards)
     "farms": {"name": "Farms", "name_ar": "باقة المزارع", "price": None, "groups": {"solo"},
               "only": {"gather", "collect_city", "attack_barbarians", "alliance_flag",
-                       "tavern", "tavern_legendary", "daily_objectives", "daily_rewards", "vip_chests"}},
+                       "tavern", "tavern_legendary", "daily_objectives", "daily_rewards", "vip_chests",
+                       "quest_rewards", "vip_gem_supply"}},
 }
 ALIASES = {"bundle": "solo_leader_bundle", "solo+leader": "solo_leader_bundle", "solo_leader": "solo_leader_bundle",
            "multi": "group", "groups": "group", "farm": "farms", "المزارع": "farms", "باقة_المزارع": "farms"}

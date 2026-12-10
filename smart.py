@@ -530,14 +530,135 @@ def _gather_level_search(g, sleep, kind, want):
     return False
 
 
+LEAST_WEIGHTS = {"food": 2.0, "wood": 2.0, "stone": 1.5, "gold": 1.0}   # v719: FanBot's "least first" weights
+
+
+def _stock():
+    """v719: the last resource-bar reading {food, wood, stone, gold} (ints), {} when there is none."""
+    import control
+    r = control.RESOURCES or {}
+    out = {}
+    for k in GATHER_KINDS:
+        try:
+            if r.get(k) is not None:
+                out[k] = int(r.get(k))
+        except Exception:
+            pass
+    return out if len(out) == len(GATHER_KINDS) else {}
+
+
+def _least_weights(w=None):
+    out = dict(LEAST_WEIGHTS)
+    for k in GATHER_KINDS:
+        try:
+            v = float((w or {}).get(k, out[k]))
+            if v > 0:
+                out[k] = v
+        except Exception:
+            pass
+    return out
+
+
+def _stop_limits(stop_at_m):
+    """v719: {kind: amount} from the dashboard's millions (0 / empty = no limit)."""
+    out = {}
+    for k in GATHER_KINDS:
+        try:
+            v = float((stop_at_m or {}).get(k) or 0)
+            if v > 0:
+                out[k] = int(v * 1e6)
+        except Exception:
+            pass
+    return out
+
+
+def _kinds_full(stop_lim):
+    """v719: the resources whose stock has reached the customer's stop amount."""
+    st = _stock()
+    return {k for k, lim in (stop_lim or {}).items() if st and st.get(k, 0) >= lim}
+
+
+def _least_kind(kinds, weights, sent_now):
+    """v719: the resource the city has least of, counted with FanBot's weights (stock / weight: 2 food = 2 wood
+    = 1.5 stone = 1 gold). Each army already sent this round adds a tenth of the average to its resource, so a
+    big gap still takes several armies but two equal resources share them. Same reading -> same choice."""
+    st = _stock()
+    ks = [k for k in kinds if k in GATHER_KINDS] or list(GATHER_KINDS)
+    if not st:
+        return _next_kind(ks)
+    val = {k: st.get(k, 0) / weights.get(k, 1.0) for k in ks}
+    step = (sum(val.values()) / len(val)) * 0.10 or 1.0
+    k = min(ks, key=lambda x: (val[x] + step * sent_now.get(x, 0), GATHER_KINDS.index(x)))
+    log(f"    gather: least-first -> {k}")
+    return k
+
+
+TERRITORY_SEEN = [0.0]
+
+
+def _foreign_territory(g):
+    """v719: the deposit popup is open after SEARCH. Read its text; an alliance tag [ABC] that is not ours (or a
+    'territory' line naming another alliance) means the deposit is on another alliance's land -> the tag, else "".
+    Reads only - nothing is pressed. Not yet seen live: the popup is sent once a day as gather_popup.jpg so the
+    reading can be checked on the real picture."""
+    import re
+    import control
+    try:
+        img = g.screenshot()
+    except Exception:
+        return ""
+    if img is None or getattr(img, "size", 0) == 0:
+        return ""
+    h, w = img.shape[:2]
+    sub = img[int(0.12 * h):int(0.88 * h), int(0.20 * w):int(0.80 * w)]
+    try:
+        words = [t for *_b, t in _ocr_boxes(sub, "gather_popup.png", 1.8)]
+    except Exception:
+        words = []
+    text = " ".join(words)
+    if time.time() - TERRITORY_SEEN[0] > 86400:
+        TERRITORY_SEEN[0] = time.time()
+        log(f"    gather: deposit popup reads: {text[:160]}")
+        send_debug_frame("gather_popup", img, gap=86400)
+    own = str(((control.CITY.get("profile") or {}).get("tag")) or "").strip().lower()
+    tags = [m.group(1) for m in re.finditer(r"\[\s*([0-9A-Za-z]{2,4})\s*\]", text)]
+    if not own:                                          # our own tag unknown (profile not read) -> never skip
+        return ""
+    for t in tags:
+        if t.lower() != own:
+            return t
+    return ""
+
+
 def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, target_ratios=None, smart_gather=False, send_marches=0,
            queues=None, attack_return_on=False, attack_wait_min=30, radius_km=50, use_boost=False, own_territory=False,
-           stop_hospital_full=False):
+           stop_hospital_full=False, least_first=False, least_weights=None, stop_at_on=False, stop_at_m=None, **_kw):
     """Map > search (F) > resource type > SEARCH > GATHER > New Troop > MARCH, for each free march slot.
     Resource types rotate food > wood > stone > gold.
     v136: reserve = march slots kept free (e.g. 1 for a barbarian fort rally).
     TASK-02: balanced_mode = instead of rotating, send each march to the type that is most below its target share
     (target_ratios {"food": 40, "wood": 30, ...} in percent) of the city stock."""
+    # v719 Phase 4 (from FanBot): least-first (2 food = 2 wood = 1.5 stone = 1 gold), stop a resource at the
+    # customer's amount, skip deposits on other alliances' territory.
+    lw = _least_weights(least_weights) if least_first else None
+    stop_lim = _stop_limits(stop_at_m) if stop_at_on else {}
+    sent_kind = {k: 0 for k in GATHER_KINDS}
+    if lw or stop_lim:
+        try:
+            if _in_city(g) or _on_map(g):
+                read_resources(g, sleep, force=False)        # the bar is on the city and the map view
+        except Exception as e:
+            log(f"    (gather: resources not read: {e!r})")
+        if not _stock():
+            log("    gather: no resource reading yet - least-first / stop-at amount are not used this time")
+            lw, stop_lim = None, {}
+    if lw:
+        smart_gather = balanced_mode = False                 # least-first replaces the smart shares
+        log("    gather: least-first - " + ", ".join(f"{k} {_stock().get(k, 0):,} /{lw[k]:g}" for k in GATHER_KINDS))
+    full = _kinds_full(stop_lim)
+    if stop_lim:
+        log("    gather: stop at - " + ", ".join(f"{k} {stop_lim[k] / 1e6:g}M" for k in stop_lim) +
+            (f"; reached: {', '.join(sorted(full))}" if full else "; none reached"))
     if smart_gather:                                         # v421: the most-needed resource first, shares by City Hall level
         balanced_mode, target_ratios = True, _smart_ratios()
         log("    smart gathering: the resource the city is shortest of goes first (" +
@@ -565,6 +686,15 @@ def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, t
         reserve = max(0, min(4, int(reserve or 0)))
     except Exception:
         reserve = 0
+    if full:                                                 # v719: nothing left to gather -> no map trip
+        want_k = set()
+        for q0 in (qlist or []):
+            want_k |= set(k for k in ((q0.get("resources") or []) or GATHER_KINDS) if k in GATHER_KINDS)
+        if not qlist:
+            want_k = set(k for k in (kinds or GATHER_KINDS) if k in GATHER_KINDS)
+        if want_k and want_k <= set(full):
+            log("  gather: every resource set to gather has reached its stop amount - nothing sent")
+            return True
     if _queue_full(g):
         log("  gather: all armies are already out gathering (5/5) - nothing sent")
         return True
@@ -598,12 +728,31 @@ def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, t
                 qi = min(len(qlist) - 1, max(0, int(_marches_out(g)[0])))
             except Exception:
                 qi = min(len(qlist) - 1, sent)
-            q = qlist[qi]
-            qk = [k for k in (q.get("resources") or []) if k in GATHER_KINDS] or list(GATHER_KINDS)
-            bk = _balanced_kinds(qk, target_ratios, 1) if balanced_mode else None
-            kind = bk[0] if bk else _next_kind(qk)
+            qk = []
+            for j in list(range(qi, len(qlist))) + list(range(0, qi)):   # v719: a queue whose resources all
+                q = qlist[j]                                              # reached the stop amount is passed over
+                qk = [k for k in ((q.get("resources") or []) or GATHER_KINDS) if k in GATHER_KINDS and k not in full]
+                if qk:
+                    break
+            if not qk:
+                log("  gather: every resource the troop queues gather has reached its stop amount - nothing sent")
+                break
+            if lw:
+                kind = _least_kind(qk, lw, sent_kind)
+            else:
+                bk = _balanced_kinds(qk, target_ratios, 1) if balanced_mode else None
+                kind = bk[0] if bk else _next_kind(qk)
         else:
-            kind = plan.pop(0) if plan else _next_kind(kinds)
+            ks = [k for k in (kinds or GATHER_KINDS) if k in GATHER_KINDS and k not in full]
+            if not ks:
+                log("  gather: every resource has reached its stop amount - nothing sent")
+                break
+            if lw:
+                kind = _least_kind(ks, lw, sent_kind)
+            else:
+                kind = plan.pop(0) if plan else None
+                if kind is None or kind in full:
+                    kind = _next_kind(ks)
         t_search = time.time()
         press_key("f"); sleep(3)
         ok_panel = _open_search_and_pick(g, sleep, "icon_" + kind)
@@ -648,6 +797,13 @@ def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, t
             press_key("esc"); sleep(1)
             recover_screen(g)
             break
+        if own_territory and g.find_image("btn_gather", 0.78):     # v719: the deposit popup is up - whose land?
+            tag = _foreign_territory(g)
+            if tag:
+                log(f"  - gather: this {kind} deposit is on another alliance's land [{tag}] - not gathered, next type")
+                press_key("esc"); sleep(1)                    # closes the popup (press_key never sends ESC on a clear view)
+                full = set(full) | {kind}                     # this round only
+                continue
         if not _click_tpl(g, "btn_gather", sleep, wait=3):
             log(f"  - gather: no free {kind} point found, trying the next type")
             press_key("esc"); sleep(1)
@@ -675,6 +831,7 @@ def gather(g, sleep, max_armies=5, kinds=None, reserve=0, balanced_mode=False, t
             press_key("esc"); sleep(1)
             break
         sent += 1
+        sent_kind[kind] = sent_kind.get(kind, 0) + 1
         log(f"  gather: army sent to {kind}" + (f" (troop queue {next((i for i, x in enumerate(queues) if x is q), 0) + 1})" if q else ""))
     if _on_map(g):
         press_key("space"); sleep(4)      # back to the city
@@ -4418,7 +4575,7 @@ def vip_chests(g, sleep):
 OBJ_MORE = [False]
 
 
-def daily_objectives(g, sleep):
+def daily_objectives(g, sleep, only_quests=False):
     """Daily Objectives: CLAIM every finished objective, then open the activity chests (20..100).
     v492: the quests button (scroll with a quill) is found by its picture - one fixed spot was pressed before and on
     a HUD with one more button above it that spot is the list toggle, so nothing opened and '0 claimed' was written
@@ -4526,6 +4683,10 @@ def daily_objectives(g, sleep):
     except Exception:
         OBJ_MORE[0] = False
     chests = 0
+    if only_quests:                                              # v719 Phase 4: Quest Rewards as its own routine
+        log(f"  quest_rewards: {n} quest reward(s) claimed (the daily objectives and chests are left to daily_objectives)")
+        recover_screen(g)
+        return True
     # the second flag on the window's left edge is Daily Objectives. Its place is fixed (the window is centred); the
     # red numbers are not a safe guide - a 3-digit one ("418") is too wide to count as a dot and the flag was skipped.
     tb = [t for t in _tabs() if t[1] > 0.40][:1] or [(0.205, 0.458)]
@@ -11051,7 +11212,19 @@ SMART["leader_resource_point"] = leader_resource_point
 def leader_members(g, sleep, only_char="", **kw):
     """v697 (owner): Leader - Members, step 1: read the Members page and applications (nothing is pressed)."""
     import leader_members as lm
+    _lm_lists(kw)
     return lm.run(g, sleep, only_char=only_char)
+
+
+def _lm_lists(kw):
+    """v719 Phase 4 step 2: the owner's accept / blocked lists from the task (applicants are marked only)."""
+    import leader_members as lm
+    for k in ("accept", "blocked"):
+        v = (kw or {}).get(k + "_list")
+        if isinstance(v, str):
+            v = [x for x in re.split(r"[,\n;،]+", v) if x.strip()]
+        if isinstance(v, list):
+            lm.LISTS[k] = [str(x).strip()[:40] for x in v][:200]
 
 
 def leader_members_auto(g, sleep, only_char="", **kw):
@@ -11064,6 +11237,7 @@ def leader_members_auto(g, sleep, only_char="", **kw):
         who = health_link.char() or "default"
     except Exception:
         who = "default"
+    _lm_lists(kw)
     have = (load_json(lm.STATE, {}) or {}).get(who)
     if have:
         log(f"  - leader_members: read at {have.get('at', '?')} - read again only on request from the dashboard")
@@ -11158,3 +11332,11 @@ def flag_credit(g, sleep, x=0, y=0, units=1, credit_limit=20000, only_char="", p
 
 
 SMART["flag_credit"] = flag_credit
+
+
+try:                                                             # v719 Phase 4: reward activities (rewards.py)
+    import rewards as _rewards
+    SMART.update(_rewards.routines())
+    _rewards.publish()
+except Exception as _e:
+    log(f"! rewards activities not loaded: {_e!r}")

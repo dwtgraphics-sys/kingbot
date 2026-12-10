@@ -1502,7 +1502,8 @@ BADGE_RUN = {}
 
 
 RUN_TASK_OK = ("city_upgrade", "city_research", "repair_wall", "read_city_hall", "build_new", "rally_fort", "attack_barbarians", "chain_barbarians", "gather", "tavern", "merchant", "alliance_help", "collect_city",
-               "vip_chests", "train_troops", "train", "attack_baulur", "auto_shield", "fill_pass", "conduct_watch", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center", "research", "daily_objectives", "events", "read_commanders", "gather_gems", "leader_resource_point", "marker_probe", "heal_wounded", "flag_credit", "leader_members")
+               "vip_chests", "train_troops", "train", "attack_baulur", "auto_shield", "fill_pass", "conduct_watch", "sunset_canyon", "materials", "tavern_legendary", "upgrade_city_hall", "build_upgrade", "alliance_gifts", "alliance_center", "research", "daily_objectives", "events", "read_commanders", "gather_gems", "leader_resource_point", "marker_probe", "heal_wounded", "flag_credit", "leader_members",
+               "quest_rewards", "vip_gem_supply", "lucerne_scrolls", "expedition_rewards", "travelers_tales", "chat_with_hero", "dispatch")
 NO_GAME_ACTIONS = ("conduct_resume", "purge_characters", "install_obs", "update_now", "health_override", "health_clear_blacklist")
 
 
@@ -1961,8 +1962,11 @@ TASK_STATE_FILE = os.path.join(BASE, "task_state.json")
 # activities that run on their own timer: a random interval between two numbers (minutes)
 DEFAULT_EVERY = {"city_upgrade": [20, 30], "city_research": [30, 45], "repair_wall": [30, 45], "conduct_watch": [110, 130], "collect_city": [60, 180], "daily_objectives": [480, 480], "alliance_tech": [120, 120], "alliance_gifts": [30, 90], "alliance_help": [5, 10], "alliance_center": [120, 180],
                  "tavern": [8, 10], "sunset_canyon": [120, 180], "hunt_guardians": [60, 90], "merchant": [30, 45],
-                 "heal": [30, 45], "research": [30, 45], "build_upgrade": [30, 45], "upgrade_city_hall": [30, 45], "read_mail": [3, 10], "read_profile": [60, 90], "read_characters": [720, 720], "read_marches": [15, 20], "materials": [60, 90], "read_commanders": [10080, 10080], "events": [120, 150]}
-DAILY_ONCE = {"vip_chests", "tavern_legendary", "read_commanders"}   # v505; v708: commanders kept 30 days (read_commanders_auto)
+                 "heal": [30, 45], "research": [30, 45], "build_upgrade": [30, 45], "upgrade_city_hall": [30, 45], "read_mail": [3, 10], "read_profile": [60, 90], "read_characters": [720, 720], "read_marches": [15, 20], "materials": [60, 90], "read_commanders": [10080, 10080], "events": [120, 150],
+                 # v719 Phase 4: reward activities (fixed ranges; the adaptive wait picks inside them)
+                 "quest_rewards": [120, 240], "lucerne_scrolls": [360, 480], "expedition_rewards": [480, 720],
+                 "travelers_tales": [480, 720], "chat_with_hero": [480, 720], "dispatch": [120, 240]}
+DAILY_ONCE = {"vip_chests", "vip_gem_supply", "tavern_legendary", "read_commanders"}   # v505; v708: commanders kept 30 days (read_commanders_auto)
 #                # v492: vip_shop has its own weekly rule (vip_shop_rule)     # v67: once per game day (UTC); the day is stored in task_state
 
 
@@ -2977,6 +2981,13 @@ def one_round(settings):
                         pass
                 if name == "daily_objectives" and ok is True and smart.OBJ_MORE[0]:
                     wait_min = 10                            # v521: more finished quests are waiting
+                try:                                         # v719: a reward activity whose way in was not found rests
+                    import rewards as _rw
+                    na = _rw.NEXT_AT.pop(name, 0)
+                    if na and ok is True:
+                        wait_min = max(wait_min, (na - time.time()) / 60)
+                except Exception:
+                    pass
                 state[name] = time.time() + wait_min * 60
                 save_json(TASK_STATE_FILE, state)
                 log(f"  {name}: next time in {wait_min:.0f} minutes")
