@@ -16,6 +16,7 @@ window only buttons whose whole text is a claim word (CLAIM, CLAIM ALL, COLLECT,
 number (a price). No list drags, no fixed spots, no ESC on a clear view, a 'spend gems' window is always NO
 (Game.click_rel). No random timing. When the way in is not found the screen is sent once a day
 (<name>_hud.jpg in the outbox) and the activity rests 12 hours.
+Not urgent: v719 installs after the test server (vps-01-main) has run it for 20 minutes.
 """
 import os
 import re
